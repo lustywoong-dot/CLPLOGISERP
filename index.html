@@ -18672,6 +18672,35 @@ function renderSettlementSummary(data) {
 }
 
 // 전체 리스트
+// 🎨 비고의 "A합짐" 표기를 색으로 구분 — 표시 전용 (정산 데이터·시트는 건드리지 않음)
+//    "A합짐", "a 합짐", "A합짐/24콜" 모두 인식. 같은 글자 = 같은 색.
+const _STL_HJ_COLORS = [['#2563eb','#dbeafe'],['#ea580c','#ffedd5'],['#16a34a','#dcfce7'],['#9333ea','#f3e8ff'],['#dc2626','#fee2e2'],['#0891b2','#cffafe'],['#a16207','#fef9c3'],['#db2777','#fce7f3']];
+function _stlHapjimInfo(note) {
+  const m = String(note || '').match(/([A-Za-z])\s*합짐/);
+  if(!m) return null;
+  const L = m[1].toUpperCase();
+  const c = _STL_HJ_COLORS[(L.charCodeAt(0) - 65) % _STL_HJ_COLORS.length];
+  return { label: L + '합짐', color: c[0], bg: c[1] };
+}
+// 비고를 타이핑하는 즉시 그 행의 색 표시 갱신 (목록 다시 그리지 않음)
+function _stlHapjimLive(inp) {
+  try {
+    const tr = inp.closest('tr');
+    if(!tr) return;
+    const hj = _stlHapjimInfo(inp.value);
+    inp.style.background = hj ? hj.bg : '';
+    inp.style.color = hj ? hj.color : '';
+    inp.style.fontWeight = hj ? '700' : '';
+    tr.style.background = hj ? hj.bg : (tr.dataset.bg0 || '');
+    if(tr.cells[0]) tr.cells[0].style.boxShadow = hj ? 'inset 6px 0 0 ' + hj.color : '';
+    const badge = tr.querySelector('.stl-hj-badge');
+    if(badge) {
+      badge.textContent = hj ? hj.label : '';
+      badge.style.background = hj ? hj.color : '';
+      badge.style.display = hj ? 'inline-block' : 'none';
+    }
+  } catch(e) {}
+}
 function renderSettlementList(data) {
   const driverFilter = document.getElementById('filterDriver').value;
   let filtered = data;
@@ -18814,9 +18843,11 @@ function renderSettlementList(data) {
     
     const destDisplay = (d.dest || '-').length > 20 ? d.dest.substring(0,20)+'...' : (d.dest||'-');
     const isEditing = globalIdx === stlEditingIdx;
-    html += `<tr onclick="if(!event.target.closest('input')&&!event.target.closest('select'))loadStlRecord(${globalIdx})" style="cursor:pointer;${multiBg}${isEditing?'background:#fef3c7;':''}" title="클릭하여 상단에 불러오기">
-      <td onclick="event.stopPropagation()"><input type="checkbox" class="stl-check" value="${globalIdx}" onchange="updateStlDeleteCount()"></td>
-      <td>${dateNo}</td>
+    const hj = _stlHapjimInfo(d.note);   // 비고의 "A합짐" → 색 구분 (표시 전용)
+    const rowBg0 = isEditing ? '#fef3c7' : (isMulti ? '#fffbeb' : '');
+    html += `<tr data-bg0="${rowBg0}" onclick="if(!event.target.closest('input')&&!event.target.closest('select'))loadStlRecord(${globalIdx})" style="cursor:pointer;${multiBg}${hj?'background:'+hj.bg+';':''}${isEditing?'background:#fef3c7;':''}" title="클릭하여 상단에 불러오기">
+      <td onclick="event.stopPropagation()" style="${hj?'box-shadow:inset 6px 0 0 '+hj.color+';':''}"><input type="checkbox" class="stl-check" value="${globalIdx}" onchange="updateStlDeleteCount()"></td>
+      <td>${dateNo}<span class="stl-hj-badge" style="display:${hj?'inline-block':'none'};margin-left:4px;padding:1px 6px;border-radius:9px;font-size:11px;font-weight:800;color:white;white-space:nowrap;background:${hj?hj.color:''}">${hj?hj.label:''}</span></td>
       <td style="font-size:11px">${d.date ? d.date.substring(0,10).substring(5) : '-'}</td>
       <td style="font-size:11px;font-weight:700;color:var(--primary);cursor:pointer" onclick="copyCell(this,event)" title="클릭하여 복사">${d.dispCode||'-'}${multiLabel}</td>
       <td style="font-size:10px"><select onchange="updateStlFieldQuiet(${globalIdx},'client',this.value,this)" style="font-size:10px;padding:1px 2px;border:1px solid #e2e8f0;border-radius:3px;background:${d.client==='기타'?'#ecfdf5':d.client==='락앤락'?'#dbeafe':d.client==='KCTC여주'?'#f3e8ff':d.client==='KCTC덕평'?'#fce7f3':'#f3f4f6'}"><option value="락앤락" ${d.client==='락앤락'?'selected':''}>락앤락</option><option value="KCTC여주" ${d.client==='KCTC여주'?'selected':''}>KCTC여주</option><option value="KCTC덕평" ${d.client==='KCTC덕평'?'selected':''}>KCTC덕평</option><option value="씨엘피" ${d.client==='씨엘피'?'selected':''}>씨엘피</option><option value="기타" ${d.client==='기타'?'selected':''}>기타</option></select></td>
@@ -18835,7 +18866,7 @@ function renderSettlementList(data) {
         <option value="미완료" ${d.receipt==='미완료'?'selected':''}>미완료</option>
       </select>${d.receipt==='미완료'?`<input type="text" value="${String(d.receiptReason||'').replace(/"/g,'&quot;')}" placeholder="사유" oninput="updateStlFieldQuiet(${globalIdx},'receiptReason',this.value,this)" style="width:70px;font-size:10px;padding:1px 3px;border:1px solid #fca5a5;border-radius:3px;margin-top:2px;display:block;color:#dc2626" list="receiptReasonList">`:''}</td>
       <td><select class="stl-category-select" onchange="updateStlFieldQuiet(${globalIdx},'category',this.value,this);this.style.cssText='width:65px;font-size:10px;font-weight:700;padding:2px 4px;border:1px solid;border-radius:3px;'+getStlCategoryStyle(this.value)" onkeydown="stlKeyNav(event,this)" style="width:65px;font-size:10px;font-weight:700;padding:2px 4px;border:1px solid;border-radius:3px;${getStlCategoryStyle(d.category||'')}">${buildStlCategoryOptions(d.category||'')}</select></td>
-      <td><input type="text" value="${String(d.note||'').replace(/"/g,'&quot;')}" placeholder="비고 입력" oninput="updateStlFieldQuiet(${globalIdx},'note',this.value,this)" onkeydown="stlKeyNav(event,this)" style="width:120px;font-size:10px;padding:2px 4px;border:1px solid #e2e8f0;border-radius:3px"></td>
+      <td><input type="text" value="${String(d.note||'').replace(/"/g,'&quot;')}" placeholder="비고 입력" oninput="updateStlFieldQuiet(${globalIdx},'note',this.value,this);_stlHapjimLive(this)" onkeydown="stlKeyNav(event,this)" style="width:120px;font-size:10px;padding:2px 4px;border:1px solid #e2e8f0;border-radius:3px;${hj?'background:'+hj.bg+';color:'+hj.color+';font-weight:700;':''}"></td>
     </tr>`;
   });
   
