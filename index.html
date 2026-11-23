@@ -1211,6 +1211,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
           <button class="btn btn-primary" onclick="copySMS()" style="flex:1">📋 텍스트 복사</button>
           <button class="btn btn-secondary" onclick="copySMSImage()" style="flex:1">🖼 이미지 복사</button>
         </div>
+        <button class="btn" onclick="copyShortSMS()" title="푸쉬불렛용: 70자 이내 짧은 문자 → 보낸 뒤 이미지 따로 전송" style="width:100%;margin-top:4px;padding:8px;font-size:12px;font-weight:700;background:#0f766e;color:#fff;border:none;border-radius:6px;cursor:pointer">✉ 짧은 문자 복사 (70자, 이미지와 같이 전송)</button>
         <button class="btn" onclick="copyKakaoDispatch()" style="width:100%;margin-top:4px;padding:8px;font-size:12px;font-weight:700;background:#FEE500;color:#3C1E1E;border:none;border-radius:6px;cursor:pointer">💬 카톡 배차 문자 복사</button>
       </div>
     </div>
@@ -12565,6 +12566,36 @@ function copySMSImage() {
       downloadSMSImage(blob);
     }
   }, 'image/png');
+}
+
+// ✉ 푸쉬불렛용 짧은 문자 (70자 이내) — 상세 내용은 🖼 이미지로 따로 전송
+// 안드로이드 업데이트 후 푸쉬불렛이 한글 문자를 70자까지만 보내서 추가 (기존 문자·이미지는 그대로)
+function buildShortSMS() {
+  const LIMIT = 70;
+  const delivDate = document.getElementById('deliveryDate').value || document.getElementById('dispatchDate').value || '';
+  let dateStr = '';
+  const m = String(delivDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if(m) {
+    const d = new Date(+m[1], +m[2] - 1, +m[3]);
+    dateStr = ' ' + (d.getMonth() + 1) + '/' + d.getDate() + '(' + ['일','월','화','수','목','금','토'][d.getDay()] + ')';
+  }
+  const head = '[씨엘피 배송안내]' + dateStr;
+  const tail = '상세 내용은 이미지 확인 부탁드립니다.';
+  let client = String(document.getElementById('clientName').value || '').trim();
+  const room = LIMIT - [...head].length - [...tail].length - 2; // 줄바꿈 2개
+  if(client && [...client].length > room) client = [...client].slice(0, Math.max(room - 1, 0)).join('') + '…';
+  return client ? head + '\n' + client + '\n' + tail : head + '\n' + tail;
+}
+
+function copyShortSMS() {
+  const txt = buildShortSMS();
+  const n = [...txt].length;
+  const done = () => showToast('✅ 짧은 문자 복사 (' + n + '자) — 보낸 뒤 🖼 이미지도 전송하세요');
+  navigator.clipboard.writeText(txt).then(done).catch(() => {
+    const ta = document.createElement('textarea');
+    ta.value = txt; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove(); done();
+  });
 }
 
 function downloadSMSImage(blob) {
