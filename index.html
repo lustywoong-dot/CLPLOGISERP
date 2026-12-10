@@ -13654,12 +13654,18 @@ async function testConnection() {
 async function saveToSheet(record) {
   const url = getSheetUrl();
   if(!url) return { success: false, message: '미연결' };
-  
+
+  // ⏱ 응답 대기 상한 30초 — 시트가 응답을 안 주면 saveDispatch가 영영 안 끝나
+  //    '저장 진행 중' 잠금이 풀리지 않고 이후 저장이 전부 막혔음 (2026-12-10)
+  //    시간 초과 = 실패로 처리 → 호출부가 재전송 대기열(_markPendingPush)에 넣음
+  const _ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const _tmo = _ctrl ? setTimeout(() => _ctrl.abort(), 30000) : null;
   try {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'save', record: { ...record, userName: getUserName() } })
+      body: JSON.stringify({ action: 'save', record: { ...record, userName: getUserName() } }),
+      signal: _ctrl ? _ctrl.signal : undefined
     });
     const text = await res.text();
     try {
@@ -13673,7 +13679,10 @@ async function saveToSheet(record) {
       return { success: false, message: '응답 파싱 오류' };
     }
   } catch(err) {
+    if(err && err.name === 'AbortError') return { success: false, message: '시트 응답 시간 초과(30초)' };
     return { success: false, message: err.message };
+  } finally {
+    if(_tmo) clearTimeout(_tmo);
   }
 }
 
