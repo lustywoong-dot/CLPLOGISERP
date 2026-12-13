@@ -1650,7 +1650,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
         <span id="receiptStatBadge" style="font-size:11px;color:var(--text-light);font-weight:400"></span>
       </div>
       <div class="info-banner" style="margin-bottom:10px;font-size:11px">
-        📌 배차 등록된 코드가 거래처별로 <b>자동 표시</b>됩니다 (LNL=P, 덕평=ACLP, 여주=ECLP).
+        📌 배차 등록된 코드가 거래처별로 <b>자동 표시</b>됩니다 (LNL=P, 덕평1=CLP_, 덕평2=ACLP, 여주=ECLP).
         회수/스캔 셀을 <b>클릭</b>하면 빈칸 → O → X 순으로 토글됩니다. 비고는 셀에 직접 입력하면 자동 저장.
         <br>※ 락앤락(LNL)은 <b>2026-10-01 배송분부터 스캔 불필요</b> — 원본 회수만 체크합니다 (9/30 이전 건은 그대로).
         <br>※ 옛 인수증(배차 데이터에 없는 건)은 우측 [+ 수동 추가]로 등록 가능.
@@ -1658,6 +1658,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
       <!-- 거래처 서브탭 -->
       <div style="display:flex;gap:4px;margin-bottom:10px;background:#f1f5f9;border-radius:6px;padding:3px;flex-wrap:wrap">
         <button class="receipt-client-tab" data-client="LNL" onclick="setReceiptClient('LNL')" style="flex:1;min-width:80px;padding:8px 12px;border:none;background:#fff;border-radius:4px;cursor:pointer;font-size:13px;font-weight:600;color:var(--primary)">🔵 LNL (락앤락)</button>
+        <button class="receipt-client-tab" data-client="덕평1" onclick="setReceiptClient('덕평1')" style="flex:1;min-width:80px;padding:8px 12px;border:none;background:transparent;border-radius:4px;cursor:pointer;font-size:13px;color:var(--text-light)">🟠 덕평1</button>
         <button class="receipt-client-tab" data-client="덕평" onclick="setReceiptClient('덕평')" style="flex:1;min-width:80px;padding:8px 12px;border:none;background:transparent;border-radius:4px;cursor:pointer;font-size:13px;color:var(--text-light)">🟣 덕평2</button>
         <button class="receipt-client-tab" data-client="여주" onclick="setReceiptClient('여주')" style="flex:1;min-width:80px;padding:8px 12px;border:none;background:transparent;border-radius:4px;cursor:pointer;font-size:13px;color:var(--text-light)">🟢 여주</button>
         <button class="receipt-client-tab" data-client="HJ" onclick="setReceiptClient('HJ')" style="flex:1;min-width:80px;padding:8px 12px;border:none;background:transparent;border-radius:4px;cursor:pointer;font-size:13px;color:var(--text-light)">🚚 HJ로지스</button>
@@ -14562,12 +14563,23 @@ function saveReceiptCheckLocal(opts) {
 function getReceiptClient(code) {
   if(!code) return null;
   const c = String(code).toUpperCase().replace(/[_\-\s]/g, '');
-  if(c.startsWith('ACLP') || _isDpOwnCode(c)) return '덕평';
+  if(_isDpOwnCode(c)) return '덕평1';
+  if(c.startsWith('ACLP')) return '덕평';
   if(c.startsWith('ECLP')) return '여주';
   if(c.startsWith('HJ')) return 'HJ';
   if(c.startsWith('P')) return 'LNL';
   if(c.startsWith('GN') || c.startsWith('TEMPGN')) return '일반';
   return null;
+}
+
+// 덕평1센터(CLP_ 코드) 탭 분리 (보스 지시 2026-12-13) — 화면 탭·출력만 나눔
+// 저장값(client)은 기존 그대로 '덕평' → 이미 체크한 기록·사진·시트·다른 PC와 엇갈리지 않음
+// 탭 키: '덕평1' = CLP_ 코드 / '덕평' = ACLP(덕평2)
+function _receiptStoreClient(view) { return view === '덕평1' ? '덕평' : view; }
+function _receiptRecInView(c, view) {
+  if(!c || c.client !== _receiptStoreClient(view)) return false;
+  if(c.client !== '덕평') return true;
+  return (_isDpOwnCode(String(c.code == null ? '' : c.code)) ? '덕평1' : '덕평') === view;
 }
 
 // 락앤락은 2026-10-01 배송분부터 인수증 스캔 불필요 (원본만 회수) — 이전 건·다른 거래처는 그대로
@@ -14632,19 +14644,29 @@ function addReceiptItem() {
   if(!date || !code) { showToast('⚠ 날짜와 배차코드를 입력하세요'); return; }
   upsertReceiptEntry(date, code, { received, scanned, memo, manual: true });
   closeAddReceiptDialog();
+  // 덕평1(CLP_)·덕평2(ACLP)는 코드로 탭이 갈림 → 다른 탭 코드를 넣었으면 그 탭으로 이동해서 보여줌
+  if(_receiptStoreClient(receiptActiveClient) === '덕평') {
+    const _v = _isDpOwnCode(code) ? '덕평1' : '덕평';
+    if(_v !== receiptActiveClient) {
+      setReceiptClient(_v);
+      showToast('✅ 수동 추가 완료 — ' + (_v === '덕평1' ? 'CLP_ 코드라 덕평1' : '덕평2') + ' 탭으로 이동했습니다', 4000);
+      return;
+    }
+  }
   renderReceiptCheck();
   showToast('✅ 수동 추가 완료');
 }
 
 // 핵심: 코드+날짜+거래처 키로 receiptCheckData에 upsert
 function upsertReceiptEntry(date, code, patch) {
-  let r = receiptCheckData.find(x => x.client === receiptActiveClient && x.date === date && x.code === code);
+  const _store = _receiptStoreClient(receiptActiveClient);
+  let r = receiptCheckData.find(x => x.client === _store && x.date === date && x.code === code);
   const userName = (typeof getUserName === 'function' ? getUserName() : '') || '-';
   const ts = _formatLoginTs(new Date());
   if(!r) {
     r = {
       id: Date.now() + Math.floor(Math.random()*1000),
-      client: receiptActiveClient,
+      client: _store,
       date, code,
       received: '', scanned: '', memo: '',
       manual: !!patch.manual,
@@ -14664,7 +14686,7 @@ function upsertReceiptEntry(date, code, patch) {
 
 // 회수/스캔 토글: '' → 'O' → 'X' → ''
 function toggleReceiptStatus(date, code, field) {
-  const r = receiptCheckData.find(x => x.client === receiptActiveClient && x.date === date && x.code === code);
+  const r = receiptCheckData.find(x => x.client === _receiptStoreClient(receiptActiveClient) && x.date === date && x.code === code);
   const cycle = ['', 'O', 'X'];
   const cur = (r && r[field]) || '';
   const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length];
@@ -14680,7 +14702,7 @@ function editReceiptMemo(date, code, value) {
 // 항목 체크 초기화 (회수/스캔/비고 모두 빈값으로) — 메인 코드 + sub-code 옛 데이터 함께 정리
 function resetReceiptCheck(date, code) {
   const targets = receiptCheckData.filter(x =>
-    x.client === receiptActiveClient && x.date === date &&
+    x.client === _receiptStoreClient(receiptActiveClient) && x.date === date &&
     typeof x.code === 'string' && _normalizeReceiptCode(x.code) === code
   );
   if(targets.length === 0) {
@@ -15036,7 +15058,7 @@ let _currentReceiptImgs = [];     // 모달 표시 중인 이미지 array
 let _receiptImgViewerIdx = -1;
 
 function _buildReceiptImgKey(client, date, code) {
-  return (client||'') + '|' + (date||'') + '|' + (code||'');
+  return (_receiptStoreClient(client)||'') + '|' + (date||'') + '|' + (code||'');   // 덕평1 탭도 기존 '덕평' 키 그대로
 }
 
 // 이미지 첨부 시 클라이언트 사이드 리사이즈/압축
@@ -15333,7 +15355,7 @@ function cleanupManualReceipts() {
 
   // (수동) = receiptCheckData에는 있고 정산에는 없는 항목 (현재 거래처 + 표시 기간)
   const targets = receiptCheckData.filter(c => {
-    if(c.client !== receiptActiveClient) return false;
+    if(!_receiptRecInView(c, receiptActiveClient)) return false;
     if(!dateSet.has(c.date)) return false;
     const mainCode = _normalizeReceiptCode(c.code);
     return !settlementKeys.has(c.date + '|' + mainCode);
@@ -15492,7 +15514,7 @@ function renderReceiptCheck() {
 
   // 2) 수동 추가 (정산에 없는 옛 데이터 보존)
   receiptCheckData.forEach(c => {
-    if(c.client !== receiptActiveClient) return;
+    if(!_receiptRecInView(c, receiptActiveClient)) return;
     const date = c.date || '';
     if(!dateSet.has(date)) return;
     const mainCode = _normalizeReceiptCode(c.code);
@@ -15732,7 +15754,7 @@ function renderReceiptFocus() {
     rows.push(row);
   });
   receiptCheckData.forEach(c => {
-    if(c.client !== receiptActiveClient) return;
+    if(!_receiptRecInView(c, receiptActiveClient)) return;
     if(c.date !== date) return;
     const mainCode = _normalizeReceiptCode(c.code);
     const key = c.date + '|' + mainCode;
@@ -15864,6 +15886,7 @@ function _normalizeReceiptCode(code) {
 
 // receiptCheckData lookup — 메인 코드 정확 매치 우선, sub-code fallback (옛 데이터 호환)
 function _findReceiptCheck(client, date, mainCode) {
+  client = _receiptStoreClient(client);   // 덕평1 탭도 저장값은 '덕평'
   // 1차: 그대로 비교 (빠른 경로)
   let r = receiptCheckData.find(x => x.client === client && x.date === date && x.code === mainCode);
   if(r) return r;
@@ -15906,7 +15929,7 @@ function _iterReceiptFromSettlement(client, callback) {
 // 코드는 날마다 재사용되므로 반드시 같은 날짜로만 매칭
 // 'name' = 배송처명 앞·가나다순 (락앤락: 종이 인수증에 코드 없음, 원청이 WMS로 대조) / 'code' = 코드 앞·코드순 (주류)
 // 인쇄물 배송처 칸은 'name'(락앤락)만
-const RECEIPT_SHOW_DEST = { 'LNL': 'name', '덕평': 'code', '여주': 'code', 'HJ': 'code' };
+const RECEIPT_SHOW_DEST = { 'LNL': 'name', '덕평1': 'code', '덕평': 'code', '여주': 'code', 'HJ': 'code' };
 function _attachReceiptDest(client, rows) {
   if(!RECEIPT_SHOW_DEST[client] || !rows.length) return rows;
   // 인수증 날짜 = 배송일(WMS 날짜) → 배차이력은 배송일로만 매칭
@@ -16082,7 +16105,7 @@ function _collectReceiptRows(client, month) {
   });
   // 2) 수동 추가 (정산에 없는 옛 데이터 보존용)
   receiptCheckData.forEach(c => {
-    if(c.client !== client) return;
+    if(!_receiptRecInView(c, client)) return;
     if(month && !(c.date || '').startsWith(month)) return;
     const mainCode = _normalizeReceiptCode(c.code);
     const key = (c.date || '') + '|' + mainCode;
@@ -16356,7 +16379,7 @@ function _receiptPrintData(client, month) {
     });
   });
   const L = _receiptPrintLayout(blocks, hasScan, hasDest);
-  const clientLabel = { 'LNL':'LNL (락앤락)', '덕평':'덕평2', '여주':'여주', 'HJ':'HJ로지스', '일반':'일반' }[client] || client;
+  const clientLabel = { 'LNL':'LNL (락앤락)', '덕평1':'덕평1', '덕평':'덕평2', '여주':'여주', 'HJ':'HJ로지스', '일반':'일반' }[client] || client;
   return { client, month, periodLabel, rows, blocks, notes, hasScan, hasDest, L, clientLabel, total: rows.length };
 }
 
@@ -17408,7 +17431,7 @@ async function exportReceiptChecklist() {
   if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
   const wb = new ExcelJS.Workbook();
   const done = [];
-  ['LNL', '덕평', '여주', 'HJ'].forEach(client => {
+  ['LNL', '덕평1', '덕평', '여주', 'HJ'].forEach(client => {
     const D = _receiptPrintData(client, month);
     if(!D.total) return;
     _addReceiptPrintSheet(wb, D, client);
