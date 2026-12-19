@@ -14174,39 +14174,83 @@ let _receiptLastEditTime = 0;       // 마지막 체크 입력 시각 — 직후
 
 function _calcReceiptHash(data) {
   if(!Array.isArray(data) || data.length === 0) return '0';
-  // 키별 (received|scanned|memo)로 변경 감지
-  return data.length + '|' + data.map(c =>
+  // 키별 (received|scanned|memo|manual)로 변경 감지 — 전체 내용을 반영
+  // (예전엔 앞 200자만 봐서, 건수가 그대로인 수정(스캔 O 추가·비고 등)은 '변경 없음'으로 보고 전송을 건너뜀 — 2026-12-19 수정)
+  const rows = data.filter(c => c && (c.client || c.code));   // 시트가 버리는 빈 줄은 비교에서도 제외
+  const s = rows.map(c =>
     (c.client||'') + '|' + (c.date||'') + '|' + (c.code||'') + '|' +
-    (c.received||'') + '|' + (c.scanned||'') + '|' + (c.memo||'')
-  ).sort().join(',').slice(0, 200);
+    (c.received||'') + '|' + (c.scanned||'') + '|' + (c.memo||'') + '|' + (c.manual ? 1 : 0)
+  ).sort().join('\n');
+  let h1 = 5381, h2 = 52711;
+  for(let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 = (((h1 << 5) + h1) + ch) | 0;
+    h2 = (((h2 << 5) + h2) ^ ch) | 0;
+  }
+  return rows.length + '|' + s.length + '|' + (h1 >>> 0).toString(36) + '.' + (h2 >>> 0).toString(36);
 }
 
+// 초기화·삭제 표시(빈 기록): 줄을 지우는 대신 값을 비우고 수정시간을 남김
+// → 다른 PC가 '삭제된 건'과 '아직 못 받은 새 건'을 구분할 수 있어 지운 체크가 되살아나지 않음
+function _receiptIsTombstone(c) {
+  return !!c && !c.manual && !c.received && !c.scanned && !String(c.memo == null ? '' : c.memo).trim();
+}
+
+// 시트 저장은 '인수증체크' 시트를 통째로 바꿔 씀 → 받지 않고 올리면 다른 PC가 체크한 것을 지워 버림
+// 그래서 항상 [시트 최신분 받아 합치기 → 합친 결과 올리기] 순서 (2026-12-19 수정)
+var _receiptPullOk = false;       // 직전 받기 성공 여부 (실패했으면 올리지 않음 — 옛 데이터로 덮어쓰기 방지)
+var _receiptNeedsPush = false;    // 받은 뒤 이 PC 내용이 시트와 다른가
+var _receiptPushBusy = false;
+var _receiptLastHealPush = 0;
+function _receiptRetryPushLater(ms) {
+  if(_receiptPushTimer) clearTimeout(_receiptPushTimer);
+  _receiptPushTimer = setTimeout(() => { _receiptPushTimer = null; pushReceiptCheckToSheet(); }, ms || 20000);
+}
 async function pushReceiptCheckToSheet() {
   if(typeof isConnected !== 'function' || !isConnected()) return;
   const url = getSheetUrl();
   if(!url) return;
-  // 변경 없으면 스킵
-  const hash = _calcReceiptHash(receiptCheckData);
-  if(hash === _receiptLastPushHash) return;
+  if(_receiptPushBusy) { _receiptRetryPushLater(3000); return; }
+  // 비고 입력 중에는 미룸 (받기 과정에서 화면을 다시 그리면 치던 글자가 사라짐)
   try {
+    const ae = document.activeElement;
+    if(ae && ae.classList && ae.classList.contains('receipt-memo')) { _receiptRetryPushLater(3000); return; }
+  } catch(e) {}
+  _receiptPushBusy = true;
+  try {
+    // 1) 시트 최신분 받아 합치기 (실패하면 올리지 않고 나중에 재시도)
+    _receiptLastPullHash = '';
+    await pullReceiptCheckFromSheet();
+    if(!_receiptPullOk) { _receiptRetryPushLater(); return; }
+    if(!_receiptNeedsPush) return;   // 합쳐 보니 시트와 같음 — 올릴 것 없음
+    // 2) 합친 결과 올리기
+    const hash = _calcReceiptHash(receiptCheckData);
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ action: 'saveReceiptCheck', records: receiptCheckData })
     });
     const text = await res.text();
-    let result; try { result = JSON.parse(text); } catch(e) { return; }
+    let result; try { result = JSON.parse(text); } catch(e) { _receiptRetryPushLater(); return; }
     if(result && result.success) {
       _receiptLastPushHash = hash;
       _receiptLastPullHash = hash; // 직후 pull 시 자기 푸시 무시
+      _receiptNeedsPush = false;
+    } else {
+      _receiptRetryPushLater();
     }
-  } catch(e) { /* 시트 측 코드 없거나 네트워크 오류 — silent fail */ }
+  } catch(e) {
+    _receiptRetryPushLater();   // 네트워크 오류 — 20초 뒤 재시도
+  } finally {
+    _receiptPushBusy = false;
+  }
 }
 
 // debounce: 연속 클릭 시 마지막 변경 후 3초 대기 후 push
+// 타이머가 끝나면 반드시 null로 — 안 그러면 '올리기 대기 중'으로 남아 자동 받기가 영영 멈춤 (2026-12-19 수정)
 function _debouncedPushReceiptCheck() {
   if(_receiptPushTimer) clearTimeout(_receiptPushTimer);
-  _receiptPushTimer = setTimeout(pushReceiptCheckToSheet, 3000);
+  _receiptPushTimer = setTimeout(() => { _receiptPushTimer = null; pushReceiptCheckToSheet(); }, 3000);
 }
 
 // 자동 백업 (기사정산과 동일 패턴) — 별도 백업 시트에 백업 시간 기록
@@ -14245,6 +14289,11 @@ async function _receiptAutoPullTick() {
     if(Date.now() - _receiptLastEditTime < RECEIPT_EDIT_GUARD_MS) return;  // 방금 체크했으면 양보
     if(_receiptPushTimer) return;                                // 내 변경 push 대기 중이면 양보
     await pullReceiptCheckFromSheet();                           // 변경 있을 때만 내부에서 머지+렌더
+    // 이 PC에만 있는 체크가 있으면 올림 — 두 PC가 거의 동시에 올려 한쪽이 밀린 경우 복구 (2분에 한 번까지)
+    if(_receiptPullOk && _receiptNeedsPush && Date.now() - _receiptLastHealPush > 120000) {
+      _receiptLastHealPush = Date.now();
+      await pushReceiptCheckToSheet();
+    }
   } catch(e) { /* silent */ }
 }
 function startReceiptAutoPull() {
@@ -14294,6 +14343,7 @@ async function manualSyncReceiptCheck() {
 }
 
 async function pullReceiptCheckFromSheet() {
+  _receiptPullOk = false;
   if(typeof isConnected !== 'function' || !isConnected()) return false;
   const url = getSheetUrl();
   if(!url) return false;
@@ -14305,7 +14355,11 @@ async function pullReceiptCheckFromSheet() {
 
     // 변경 없으면 스킵
     const hash = _calcReceiptHash(data.records);
-    if(hash === _receiptLastPullHash) return false;
+    _receiptPullOk = true;
+    if(hash === _receiptLastPullHash) {
+      _receiptNeedsPush = (_calcReceiptHash(receiptCheckData) !== hash);
+      return false;
+    }
     _receiptLastPullHash = hash;
 
     // 시트의 Date 셀 자동변환으로 'Sat May 16 2026 ...' 형태로 오는 경우 정규화
@@ -14357,7 +14411,10 @@ async function pullReceiptCheckFromSheet() {
         // 양쪽 모두 정규화 후 비교 — 로컬에 옛 ISO 형식이 남아있을 수 있음
         const remoteTs = _normReceiptTs(r.updatedAt);
         const localTs = _normReceiptTs(local.updatedAt);
-        if(remoteTs && remoteTs > localTs) {
+        // 수정시간이 완전히 같은데 내용이 다르면 양쪽 PC가 같은 쪽을 고르도록 내용 문자열로 판정 (서로 계속 덮어쓰는 것 방지)
+        const _rv = (r.received||'') + '|' + (r.scanned||'') + '|' + (r.memo||'') + '|' + (r.manual ? 1 : 0);
+        const _lv = (local.received||'') + '|' + (local.scanned||'') + '|' + (local.memo||'') + '|' + (local.manual ? 1 : 0);
+        if((remoteTs && remoteTs > localTs) || (remoteTs === localTs && _rv > _lv)) {
           local.received = r.received;
           local.scanned = r.scanned;
           local.memo = r.memo;
@@ -14373,6 +14430,8 @@ async function pullReceiptCheckFromSheet() {
       saveReceiptCheckLocal({ skipMerge: true, skipPush: true });
       if(typeof renderReceiptCheck === 'function') renderReceiptCheck();
     }
+    // 합친 뒤 이 PC 내용이 시트와 다르면(이 PC에만 있는 체크) 올려야 함
+    _receiptNeedsPush = (_calcReceiptHash(receiptCheckData) !== _calcReceiptHash(data.records));
     return changed;
   } catch(e) { return false; }
 }
@@ -14678,6 +14737,7 @@ function upsertReceiptEntry(date, code, patch) {
   if(patch.received !== undefined) r.received = patch.received;
   if(patch.scanned !== undefined) r.scanned = patch.scanned;
   if(patch.memo !== undefined) r.memo = patch.memo;
+  if(patch.manual) r.manual = true;   // 지웠던(빈 기록) 코드를 다시 수동 추가한 경우
   r.updatedBy = userName;
   r.updatedAt = ts;
   saveReceiptCheckLocal();
@@ -14703,7 +14763,8 @@ function editReceiptMemo(date, code, value) {
 function resetReceiptCheck(date, code) {
   const targets = receiptCheckData.filter(x =>
     x.client === _receiptStoreClient(receiptActiveClient) && x.date === date &&
-    typeof x.code === 'string' && _normalizeReceiptCode(x.code) === code
+    typeof x.code === 'string' && _normalizeReceiptCode(x.code) === code &&
+    !_receiptIsTombstone(x)
   );
   if(targets.length === 0) {
     showToast('ℹ 초기화할 체크 데이터가 없습니다 (자동 항목)');
@@ -14714,7 +14775,10 @@ function resetReceiptCheck(date, code) {
     ? `${date} / ${code}\n(수동) 항목을 삭제할까요?`
     : `${date} / ${code}\n회수/스캔/비고를 모두 초기화할까요?`;
   if(!confirm(msg)) return;
-  receiptCheckData = receiptCheckData.filter(x => !targets.includes(x));
+  // 줄을 지우지 않고 값만 비움 + 수정시간 기록 → 다른 PC에도 '초기화'가 전달되고 되살아나지 않음
+  const _rsUser = (typeof getUserName === 'function' ? getUserName() : '') || '-';
+  const _rsTs = _formatLoginTs(new Date());
+  targets.forEach(t => { t.received = ''; t.scanned = ''; t.memo = ''; t.manual = false; t.updatedBy = _rsUser; t.updatedAt = _rsTs; });
   saveReceiptCheckLocal({skipMerge: true});
   renderReceiptCheck();
   showToast(isManualOnly ? '✅ (수동) 항목 삭제 완료' : '✅ 체크 초기화 완료');
@@ -14807,15 +14871,20 @@ function showReceiptSnapshotList() {
       snapMap[k] = s;
     });
     let restored = 0;
+    const _restoreTs = _formatLoginTs(new Date());
     receiptCheckData.forEach(c => {
       const k = (c.client||'') + '|' + (c.date||'') + '|' + (c.code||'');
       const s = snapMap[k];
       if(s) {
+        const _chg = (c.received||'') !== (s.received||'') || (c.scanned||'') !== (s.scanned||'') || (c.memo||'') !== (s.memo||'') || !!c.manual !== !!s.manual;
         c.received = s.received;
         c.scanned = s.scanned;
         c.memo = s.memo;
+        c.manual = !!s.manual;
         if(s.updatedBy) c.updatedBy = s.updatedBy;
         if(s.updatedAt) c.updatedAt = s.updatedAt;
+        // 값이 바뀐 건은 수정시간을 지금으로 — 복원이 '가장 최근 변경'이 되어야 다른 PC·시트에 전달됨
+        if(_chg) c.updatedAt = _restoreTs;
         restored++;
       }
     });
@@ -15356,6 +15425,7 @@ function cleanupManualReceipts() {
   // (수동) = receiptCheckData에는 있고 정산에는 없는 항목 (현재 거래처 + 표시 기간)
   const targets = receiptCheckData.filter(c => {
     if(!_receiptRecInView(c, receiptActiveClient)) return false;
+    if(_receiptIsTombstone(c)) return false;
     if(!dateSet.has(c.date)) return false;
     const mainCode = _normalizeReceiptCode(c.code);
     return !settlementKeys.has(c.date + '|' + mainCode);
@@ -15372,7 +15442,9 @@ function cleanupManualReceipts() {
   const period = `${[...dateSet].sort()[0]} ~ ${[...dateSet].sort().pop()}`;
   if(!confirm(`🧹 ${receiptActiveClient} (수동) 항목 일괄 삭제\n기간: ${period}\n총 ${targets.length}건\n\n${preview}${more}\n\n삭제할까요?`)) return;
 
-  receiptCheckData = receiptCheckData.filter(c => !targets.includes(c));
+  const _clUser = (typeof getUserName === 'function' ? getUserName() : '') || '-';
+  const _clTs = _formatLoginTs(new Date());
+  targets.forEach(t => { t.received = ''; t.scanned = ''; t.memo = ''; t.manual = false; t.updatedBy = _clUser; t.updatedAt = _clTs; });
   saveReceiptCheckLocal({skipMerge: true});
   renderReceiptCheck();
   if(typeof showToast === 'function') showToast(`✅ (수동) 항목 ${targets.length}건 정리 완료`);
@@ -15515,6 +15587,7 @@ function renderReceiptCheck() {
   // 2) 수동 추가 (정산에 없는 옛 데이터 보존)
   receiptCheckData.forEach(c => {
     if(!_receiptRecInView(c, receiptActiveClient)) return;
+    if(_receiptIsTombstone(c)) return;
     const date = c.date || '';
     if(!dateSet.has(date)) return;
     const mainCode = _normalizeReceiptCode(c.code);
@@ -15755,6 +15828,7 @@ function renderReceiptFocus() {
   });
   receiptCheckData.forEach(c => {
     if(!_receiptRecInView(c, receiptActiveClient)) return;
+    if(_receiptIsTombstone(c)) return;
     if(c.date !== date) return;
     const mainCode = _normalizeReceiptCode(c.code);
     const key = c.date + '|' + mainCode;
@@ -16106,6 +16180,7 @@ function _collectReceiptRows(client, month) {
   // 2) 수동 추가 (정산에 없는 옛 데이터 보존용)
   receiptCheckData.forEach(c => {
     if(!_receiptRecInView(c, client)) return;
+    if(_receiptIsTombstone(c)) return;
     if(month && !(c.date || '').startsWith(month)) return;
     const mainCode = _normalizeReceiptCode(c.code);
     const key = (c.date || '') + '|' + mainCode;
