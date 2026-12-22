@@ -961,7 +961,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
         </div>
         <div class="form-group">
           <label>박스수량</label>
-          <input type="number" id="boxCount" min="0" value="0" placeholder="0" onchange="calculate();checkExtraFieldsBadge()" oninput="calculate();checkExtraFieldsBadge()">
+          <input type="number" id="boxCount" min="0" value="0" placeholder="0" onchange="calculate();checkExtraFieldsBadge();onCoreFieldChange()" oninput="calculate();checkExtraFieldsBadge();onCoreFieldChange()">
         </div>
         <div class="form-group" id="lqWeightGroup" style="display:none">
           <label>중량(톤)</label>
@@ -12154,6 +12154,11 @@ function updateSMSFieldInPlace() {
 
   let qtyInfo = '';
   if(plt && plt !== '0') qtyInfo += plt + 'PLT';
+  // 락앤락: 박스수량 칸에 넣은 개수도 문자에 표시 (2026-12-22 보스)
+  if(dispatchMode === 'locknlock') {
+    const _bx = parseInt(document.getElementById('boxCount')?.value) || 0;
+    if(_bx > 0) qtyInfo += (qtyInfo ? ' / ' : '') + _bx.toLocaleString() + '박스';
+  }
   if(activeWeight) qtyInfo += (qtyInfo ? ' / ' : '') + activeWeight + '톤';
   if(!qtyInfo) qtyInfo = '-';
 
@@ -12314,6 +12319,11 @@ function generateSMS() {
 
   let qtyInfo = '';
   if(plt && plt !== '0') qtyInfo += plt + 'PLT';
+  // 락앤락: 박스수량 칸에 넣은 개수도 문자에 표시 (2026-12-22 보스)
+  if(dispatchMode === 'locknlock') {
+    const _bx = parseInt(document.getElementById('boxCount')?.value) || 0;
+    if(_bx > 0) qtyInfo += (qtyInfo ? ' / ' : '') + _bx.toLocaleString() + '박스';
+  }
   if(activeWeight) qtyInfo += (qtyInfo ? ' / ' : '') + activeWeight + '톤';
   if(!qtyInfo) qtyInfo = '-';
 
