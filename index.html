@@ -14850,6 +14850,48 @@ function lnlSettleEdit(id, field, raw) {
   renderLnlSettle();
 }
 
+// 🧾→💰 확정한 락앤락 건을 기사 정산 탭으로 넘김 (WMS 엑셀 업로드를 대신함, 2026-12-22 보스)
+// - 키는 WMS 업로드와 같은 '배송일|배차코드' → 이미 있는 줄은 새로 만들지 않고 갱신만 (두 줄 방지)
+// - 기존 줄의 비고·인수증·구분, 이미 적어 둔 지급액은 건드리지 않음. 줄을 지우는 일은 없음(확정을 풀어도 그대로)
+// - 매출(kctcAmount)은 멀티기사 둘째 차량부터 0 (합계 부풀림 방지)
+function lnlSyncToSettlement(records) {
+  if(!Array.isArray(records) || typeof settlementData === 'undefined' || !Array.isArray(settlementData)) return 0;
+  let added = 0, updated = 0;
+  records.forEach(r => {
+    if(!r || !_isLnlCode(r.code) || !_lnlIsConfirmed(r)) return;
+    const code = String(r.code || '').trim();
+    const dateStr = sanitizeDate(_lnlDateOf(r) || '');
+    if(!code || !dateStr) return;
+    const sales = _lnlIsFollower(r) ? 0 : _lnlNum(r.total);
+    const pay = _lnlNum(r.driverPay);
+    const idx = settlementData.findIndex(d => String(d.dispCode || '') === code && sanitizeDate(d.date || '') === dateStr);
+    if(idx < 0) {
+      let cat = String(r.dispatchRoute || '');
+      try { const reg = getRegisteredDriverByName(r.driverName || ''); if(reg && reg.category != null) cat = String(reg.category); } catch(e) {}
+      settlementData.push({ client: '락앤락', date: dateStr, vehicle: r.vehicleNo || '', name: r.driverName || '', phone: r.driverPhone || '',
+        dispCode: code, dest: r.clientName || '', area: r.delivery || '', payment: pay, kctcAmount: sales, category: cat, note: '', receipt: '' });
+      added++;
+    } else {
+      const d = settlementData[idx];
+      const before = JSON.stringify(d);
+      d.vehicle = r.vehicleNo || d.vehicle || '';
+      d.name = r.driverName || d.name || '';
+      d.phone = r.driverPhone || d.phone || '';
+      d.dest = r.clientName || d.dest || '';
+      d.area = r.delivery || d.area || '';
+      d.kctcAmount = sales;
+      if(!(parseInt(d.payment) > 0) && pay > 0) d.payment = pay;   // 정산 탭에서 적어 둔 지급액 우선
+      if(JSON.stringify(d) !== before) updated++;
+    }
+  });
+  if(added || updated) {
+    saveSettlementLocal();
+    try { if(typeof updateDriverFilter === 'function') updateDriverFilter(); } catch(e) {}
+    try { if(typeof renderSettlement === 'function') renderSettlement(); } catch(e) {}
+  }
+  return added + updated;
+}
+
 function lnlSettleConfirm(id, on) {
   const rec = dispatchLog.find(r => r && String(r.id) === String(id));
   if(!rec) { renderLnlSettle(); return; }
@@ -14860,6 +14902,7 @@ function lnlSettleConfirm(id, on) {
   const group = [rec].concat(_lnlSiblings(rec));
   group.forEach(r => { r.lnlConfirmed = !!on; });
   _lnlPersist(group);
+  if(on) { const n = lnlSyncToSettlement(group); if(n) showToast('💰 기사 정산에 반영 — ' + n + '건'); }
   renderLnlSettle();
 }
 
@@ -14870,8 +14913,9 @@ function lnlSettleConfirmAll() {
   if(!confirm(date + ' 락앤락 ' + targets.length + '건을 모두 확정합니다.\n금액 입력을 마쳤는지 확인해 주세요.')) return;
   targets.forEach(r => { r.lnlConfirmed = true; });
   _lnlPersist(targets);
+  const _stl = lnlSyncToSettlement(targets);
   renderLnlSettle();
-  showToast('✅ ' + targets.length + '건 확정');
+  showToast('✅ ' + targets.length + '건 확정' + (_stl ? ' · 기사 정산 반영 ' + _stl + '건' : ''));
 }
 
 // 제출용 엑셀 — 보스 확정 양식(2026-12-22): WMS 출력에서 필요한 16칸 + 비고. 내부 배차번호·기사 지급액·마진은 넣지 않음
