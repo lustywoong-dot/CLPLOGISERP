@@ -14878,24 +14878,92 @@ async function exportLnlSettle() {
   if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('락앤락 ' + date);
-  ws.addRow(LNL_WMS_HEADERS);
-  rows.forEach(r => ws.addRow(r));
+  const NC = LNL_WMS_HEADERS.length;                       // 16칸
+  const lastCol = String.fromCharCode(64 + NC);            // 'P'
   const moneyCols = [10, 11, 12, 13, 14, 15, 16];
-  const sumRow = LNL_WMS_HEADERS.map(() => '');
-  sumRow[8] = '합계';
-  moneyCols.forEach(c => { sumRow[c - 1] = rows.reduce((s, r) => s + (r[c - 1] || 0), 0); });
-  ws.addRow(sumRow);
-  const thin = { style: 'thin', color: { argb: 'FF94A3B8' } };
-  ws.eachRow((row, ri) => {
-    row.eachCell({ includeEmpty: true }, (cell, ci) => {
-      cell.font = { name: '맑은 고딕', size: 10, bold: ri === 1 || ri === ws.rowCount };
-      cell.border = { top: thin, bottom: thin, left: thin, right: thin };
-      cell.alignment = { vertical: 'middle', horizontal: (ri > 1 && moneyCols.includes(ci)) ? 'right' : 'center' };
-      if(ri === 1) { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1A365D' } }; cell.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; }
-      if(ri > 1 && moneyCols.includes(ci)) cell.numFmt = '#,##0';
-    });
+  const GRAY = { argb: 'FF718096' };
+  const THIN_B = { top: { style: 'thin', color: { argb: 'FFcbd5e0' } }, bottom: { style: 'thin', color: { argb: 'FFcbd5e0' } }, left: { style: 'thin', color: { argb: 'FFcbd5e0' } }, right: { style: 'thin', color: { argb: 'FFcbd5e0' } } };
+  const LIGHT_GRAY_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFf7fafc' } };
+  const BLUE_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2b6cb0' } };
+  const LIGHT_BLUE_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFebf8ff' } };
+  ws.columns = [6, 20, 12, 28, 8, 15, 10, 15, 12, 12, 11, 11, 11, 11, 11, 13].map(w => ({ width: w }));
+
+  // 로고 + 제목 (기사 정산서와 같은 모양)
+  try {
+    const logoId = wb.addImage({ base64: CLP_LOGO_B64, extension: 'png' });
+    ws.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 55, height: 55 } });
+  } catch(e) { console.log('Logo error:', e); }
+  ws.getRow(1).height = 15;
+  ws.mergeCells('B2:' + lastCol + '2');
+  const titleCell = ws.getCell('B2');
+  titleCell.value = '락앤락 운송비 정산 내역서';
+  titleCell.font = { name: '맑은 고딕', size: 18, bold: true, color: { argb: 'FF000000' } };
+  titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(2).height = 35;
+  const _d = new Date(date + 'T00:00:00');
+  const _dayName = isNaN(_d) ? '' : ' (' + ['일', '월', '화', '수', '목', '금', '토'][_d.getDay()] + ')';
+  ws.mergeCells('B3:' + lastCol + '3');
+  const subCell = ws.getCell('B3');
+  subCell.value = date + _dayName + '  |  ㈜씨엘피';
+  subCell.font = { name: '맑은 고딕', size: 10, color: GRAY };
+  subCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(3).height = 20;
+  ws.getRow(4).height = 6;
+
+  // 요약 한 줄: 배송일자 / 운행건수 / 발행일
+  const infoS = (addr, isLabel) => {
+    const c = ws.getCell(addr);
+    c.border = THIN_B; c.alignment = { horizontal: 'center', vertical: 'middle' };
+    if(isLabel) { c.fill = LIGHT_GRAY_BG; c.font = { name: '맑은 고딕', size: 9, bold: true, color: GRAY }; }
+    else { c.font = { name: '맑은 고딕', size: 10, bold: true }; }
+    return c;
+  };
+  ws.mergeCells('A5:B5'); ws.mergeCells('C5:D5'); ws.mergeCells('E5:F5'); ws.mergeCells('G5:H5'); ws.mergeCells('I5:J5'); ws.mergeCells('K5:' + lastCol + '5');
+  infoS('A5', true).value = '배송일자';   infoS('C5', false).value = date + _dayName;
+  infoS('E5', true).value = '운행건수';   infoS('G5', false).value = rows.length + '건';
+  infoS('I5', true).value = '발행일';     infoS('K5', false).value = getTodayStr();
+  ws.getRow(5).height = 24;
+  ws.getRow(6).height = 6;
+
+  // 표 머리글 (7행) + 내용
+  const HEAD_ROW = 7;
+  LNL_WMS_HEADERS.forEach((h, i) => {
+    const c = ws.getCell(HEAD_ROW, i + 1);
+    c.value = h; c.fill = BLUE_BG; c.border = THIN_B;
+    c.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    c.alignment = { horizontal: 'center', vertical: 'middle' };
   });
-  LNL_WMS_HEADERS.forEach((h, i) => { ws.getColumn(i + 1).width = ({ 1: 6, 2: 22, 3: 12, 4: 28, 5: 8, 6: 15, 7: 10, 8: 15, 9: 12 })[i + 1] || 12; });
+  ws.getRow(HEAD_ROW).height = 24;
+  rows.forEach((r, ri) => {
+    const rowNo = HEAD_ROW + 1 + ri;
+    r.forEach((v, ci) => {
+      const c = ws.getCell(rowNo, ci + 1);
+      c.value = v; c.border = THIN_B;
+      c.font = { name: '맑은 고딕', size: 10 };
+      const isMoney = moneyCols.includes(ci + 1);
+      c.alignment = { horizontal: isMoney ? 'right' : (ci === 3 ? 'left' : 'center'), vertical: 'middle' };
+      if(isMoney) c.numFmt = '#,##0';
+    });
+    ws.getRow(rowNo).height = 20;
+  });
+  const sumRowNo = HEAD_ROW + 1 + rows.length;
+  ws.mergeCells(sumRowNo, 1, sumRowNo, 9);
+  for(let ci = 1; ci <= NC; ci++) {
+    const c = ws.getCell(sumRowNo, ci);
+    c.border = THIN_B; c.fill = LIGHT_BLUE_BG;
+    c.font = { name: '맑은 고딕', size: 10, bold: true };
+    if(moneyCols.includes(ci)) {
+      c.value = rows.reduce((s, r) => s + (r[ci - 1] || 0), 0);
+      c.numFmt = '#,##0'; c.alignment = { horizontal: 'right', vertical: 'middle' };
+    }
+  }
+  const sumLabel = ws.getCell(sumRowNo, 1);
+  sumLabel.value = '합계 (' + rows.length + '건)';
+  sumLabel.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(sumRowNo).height = 24;
+  // 인쇄: A4 가로 한 장 폭에 맞춤, 머리글 행 반복
+  ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+    margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 }, horizontalCentered: true, printTitlesRow: HEAD_ROW + ':' + HEAD_ROW };
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
