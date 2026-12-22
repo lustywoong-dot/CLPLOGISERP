@@ -922,8 +922,8 @@ body.hide-cost-col .col-sensitive { display: none !important; }
         </div>
       </div>
 
-      <!-- 서류 수령 방식 (락앤락/주류 공통) -->
-      <div id="stdDocRow" style="margin-top:5px;display:flex;flex-wrap:nowrap;align-items:center;gap:8px">
+      <!-- 서류 수령 방식 (주류 전용 — 락앤락은 키오스크 미사용으로 항상 사무실 수령, 줄 숨김) -->
+      <div id="stdDocRow" style="margin-top:5px;display:none;flex-wrap:nowrap;align-items:center;gap:8px">
         <label style="display:inline-flex;flex:0 0 auto;white-space:nowrap;align-items:center;gap:4px;font-size:11px;cursor:pointer;padding:3px 10px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px" title="체크하면 SMS에 '사무실에서 서류 수령' 안내가 표시됩니다 (미체크 시 키오스크 안내)">
           <input type="checkbox" id="lqOfficeDoc" onchange="onOfficeDocChange()" style="width:14px;height:14px">
           <span style="font-weight:600;color:#374151">📋 사무실 서류수령</span>
@@ -8809,7 +8809,8 @@ function setDispatchMode(mode) {
   document.getElementById('stdFormRow1').style.display = isGeneral ? 'none' : '';
   // stdDocRow는 인라인 style로 flex를 지정하므로 복원 시 'flex'를 명시해야 함
   // ('' 로 두면 flex가 지워져 블록이 되고, 안쪽 첫 항목이 폭을 다 차지해 서류칸이 아래줄로 밀림)
-  document.getElementById('stdDocRow').style.display = isGeneral ? 'none' : 'flex';
+  // 락앤락은 키오스크 미사용(항상 사무실 수령) → 서류 수령 선택 줄을 숨김. 주류에서만 표시
+  document.getElementById('stdDocRow').style.display = (isGeneral || mode === 'locknlock') ? 'none' : 'flex';
   document.getElementById('stdFormRow2').style.display = isGeneral ? 'none' : '';
   document.getElementById('stdFormRow5').style.display = isGeneral ? 'none' : '';
   // 일반 모드: 단가 직접입력 자동 활성화
@@ -12167,7 +12168,7 @@ function updateSMSFieldInPlace() {
   // 줄 단위 교체 (패턴 매칭되는 줄만, 없으면 건너뜀)
   sms = sms.replace(/^(3\. 수량\/중량:).*$/m, '$1 ' + qtyInfo);
   sms = sms.replace(/^(■ 거래처:).*$/m, '$1 ' + clientName);
-  const _officeDocChecked = document.getElementById('lqOfficeDoc')?.checked;
+  const _officeDocChecked = dispatchMode === 'locknlock' ? true : document.getElementById('lqOfficeDoc')?.checked;   // 락앤락은 항상 사무실 수령
   const _isLiquorMode = dispatchMode === 'liquor';
   if (!_isLiquorMode && _officeDocChecked) {
     // 락앤락 모드 + 사무실 서류수령 체크: 2번 줄 완전 삭제 (기사 혼란 방지)
@@ -12449,7 +12450,8 @@ ${kioskMsg[_kioskKey] || ''}`;
   } else {
     // === 락앤락 모드 SMS ===
     const cleanCode = code.replace(/[_\-]/g, '');
-    const _isOfficeDoc = document.getElementById('lqOfficeDoc')?.checked;
+    // 락앤락은 키오스크를 쓰지 않음 → 항상 사무실 수령 (일반 모드는 기존대로 체크박스 기준)
+    const _isOfficeDoc = dispatchMode === 'locknlock' ? true : document.getElementById('lqOfficeDoc')?.checked;
     const _docMsg = _isOfficeDoc
       ? '→ 사무실에서 서류를 수령하세요.'
       : '→ 키오스크에서 서류를 출력하세요. (P만 영어 나머지 숫자)';
@@ -21621,7 +21623,7 @@ async function saveDispatch(closeAfter) {
       cargoWeight: document.getElementById('cargoWeight').value || '',
       lqWeight: dispatchMode === 'liquor' ? (document.getElementById('lqWeight').value || '') : '',
       lqCenter: dispatchMode === 'liquor' ? (document.getElementById('lqCenter').value || '') : '',
-      lqOfficeDoc: !!document.getElementById('lqOfficeDoc')?.checked,
+      lqOfficeDoc: dispatchMode === 'locknlock' ? true : !!document.getElementById('lqOfficeDoc')?.checked,   // 락앤락은 항상 사무실 수령
       lqFloor: dispatchMode === 'liquor' ? (document.getElementById('lqFloor')?.value || '') : '',
       lqDocCount: dispatchMode === 'liquor' ? (parseInt(document.getElementById('lqDocCount')?.value) || 1) : 1,
       lqWaypointFee: dispatchMode !== 'general' ? (parseInt(document.getElementById('lqWaypointFee')?.value) || 0) : 0,
