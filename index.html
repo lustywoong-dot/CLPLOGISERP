@@ -1812,7 +1812,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
         <span id="lnlSettleCount" style="font-size:12px;color:var(--text-light);margin-left:6px"></span>
         <span style="flex:1"></span>
         <button class="btn btn-sm" onclick="lnlSettleConfirmAll()" style="background:#059669;color:white" title="이 날짜의 미확정 건을 모두 확정합니다">✔ 전체 확정</button>
-        <button class="btn btn-sm" onclick="exportLnlSettle()" style="background:#1a365d;color:white" title="확정된 건을 WMS 양식 엑셀로 내려받습니다">📥 제출용 엑셀</button>
+        <button class="btn btn-sm" onclick="exportLnlSettle()" style="background:#1a365d;color:white" title="확정된 건을 제출용 엑셀로 내려받습니다">📥 제출용 엑셀</button>
       </div>
       <div style="overflow-x:auto">
         <table class="data-table" id="lnlSettleTable" style="font-size:12px;white-space:nowrap">
@@ -14852,23 +14852,18 @@ function lnlSettleConfirmAll() {
   showToast('✅ ' + targets.length + '건 확정');
 }
 
-// 제출용 엑셀 — KCTC WMS 출력과 같은 칸 순서. 내부 배차번호·기사 지급액·마진은 넣지 않음
-const LNL_WMS_HEADERS = ['순번','물류센터','상태','일자','운송사','배차번호','차량명','톤','간편번호','차량번호','기사명','연락처','입차예정시간','권역',
-  '기본료','경유료','회송료','작업비','대기료','기타료','비용합계','거래처','통합거래처수','회전','당일배송량계(Box)','화주','화주명','배송처','배송처명','통합거래처',
-  '배송BOX','배송EA','수기BOX','CBM','KG','비고','비고1','송장스캔'];
+// 제출용 엑셀 — 보스 확정 양식(2026-12-22): WMS 출력에서 필요한 16칸만. 내부 배차번호·기사 지급액·마진은 넣지 않음
+const LNL_WMS_HEADERS = ['순번','물류센터','일자','배송처명','톤','차량번호','기사명','연락처','권역','기본료','경유료','회송료','작업비','대기료','기타료','비용합계'];
+const LNL_EXPORT_CENTER = 'KCTC 풀필먼트3센터';
 function _lnlExportRows(date) {
   const out = [];
   let no = 0;
   _lnlRowsOf(date).filter(_lnlIsConfirmed).forEach(r => {
-    const follower = _lnlIsFollower(r);
+    const follower = _lnlIsFollower(r);   // 같은 오더의 2번째 이후 차량 — 금액은 첫 차량 줄에만
     const f = _lnlFees(r);
-    const boxes = _lnlNum(r.boxes);
-    const stops = _lnlStopCount(r);
     no++;
-    out.push([no, 'KCTC 이천3 지하층(KCTC) 센터', '확정', _lnlDateOf(r), 'CLP', '', '', r.vehicle || '', '', r.vehicleNo || '', r.driverName || '', r.driverPhone || '', '', r.delivery || '',
-      follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum,
-      stops, stops, 1, boxes, 'LNL', '락앤락', '', r.clientName || '', '',
-      boxes, '', '', '', '', r.lnlNote || '', r.docNo || '', '']);   // 송장스캔: 새 인수증은 스캔 안 함 → 빈칸
+    out.push([no, LNL_EXPORT_CENTER, _lnlDateOf(r), r.clientName || '', r.vehicle || '', r.vehicleNo || '', r.driverName || '', r.driverPhone || '', r.delivery || '',
+      follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum]);
   });
   return out;
 }
@@ -14885,9 +14880,9 @@ async function exportLnlSettle() {
   const ws = wb.addWorksheet('락앤락 ' + date);
   ws.addRow(LNL_WMS_HEADERS);
   rows.forEach(r => ws.addRow(r));
-  const moneyCols = [15, 16, 17, 18, 19, 20, 21];
+  const moneyCols = [10, 11, 12, 13, 14, 15, 16];
   const sumRow = LNL_WMS_HEADERS.map(() => '');
-  sumRow[13] = '합계';
+  sumRow[8] = '합계';
   moneyCols.forEach(c => { sumRow[c - 1] = rows.reduce((s, r) => s + (r[c - 1] || 0), 0); });
   ws.addRow(sumRow);
   const thin = { style: 'thin', color: { argb: 'FF94A3B8' } };
@@ -14900,7 +14895,7 @@ async function exportLnlSettle() {
       if(ri > 1 && moneyCols.includes(ci)) cell.numFmt = '#,##0';
     });
   });
-  LNL_WMS_HEADERS.forEach((h, i) => { ws.getColumn(i + 1).width = [2, 29].includes(i + 1) ? 26 : (moneyCols.includes(i + 1) ? 11 : Math.max(8, h.length * 2 + 2)); });
+  LNL_WMS_HEADERS.forEach((h, i) => { ws.getColumn(i + 1).width = ({ 1: 6, 2: 22, 3: 12, 4: 28, 5: 8, 6: 15, 7: 10, 8: 15, 9: 12 })[i + 1] || 12; });
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
