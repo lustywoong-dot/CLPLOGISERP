@@ -14852,8 +14852,8 @@ function lnlSettleConfirmAll() {
   showToast('✅ ' + targets.length + '건 확정');
 }
 
-// 제출용 엑셀 — 보스 확정 양식(2026-12-22): WMS 출력에서 필요한 16칸만. 내부 배차번호·기사 지급액·마진은 넣지 않음
-const LNL_WMS_HEADERS = ['순번','물류센터','일자','배송처명','톤','차량번호','기사명','연락처','권역','기본료','경유료','회송료','작업비','대기료','기타료','비용합계'];
+// 제출용 엑셀 — 보스 확정 양식(2026-12-22): WMS 출력에서 필요한 16칸 + 비고. 내부 배차번호·기사 지급액·마진은 넣지 않음
+const LNL_WMS_HEADERS = ['순번','물류센터','일자','배송처명','톤','차량번호','기사명','연락처','권역','기본료','경유료','회송료','작업비','대기료','기타료','비용합계','비고'];
 const LNL_EXPORT_CENTER = 'KCTC 풀필먼트3센터';
 function _lnlExportRows(date) {
   const out = [];
@@ -14863,7 +14863,7 @@ function _lnlExportRows(date) {
     const f = _lnlFees(r);
     no++;
     out.push([no, LNL_EXPORT_CENTER, _lnlDateOf(r), r.clientName || '', r.vehicle || '', r.vehicleNo || '', r.driverName || '', r.driverPhone || '', r.delivery || '',
-      follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum]);
+      follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum, r.lnlNote || '']);
   });
   return out;
 }
@@ -14878,15 +14878,16 @@ async function exportLnlSettle() {
   if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('락앤락 ' + date);
-  const NC = LNL_WMS_HEADERS.length;                       // 16칸
-  const lastCol = String.fromCharCode(64 + NC);            // 'P'
+  const NC = LNL_WMS_HEADERS.length;                       // 17칸
+  const lastCol = String.fromCharCode(64 + NC);            // 'Q'
   const moneyCols = [10, 11, 12, 13, 14, 15, 16];
   const GRAY = { argb: 'FF718096' };
   const THIN_B = { top: { style: 'thin', color: { argb: 'FFcbd5e0' } }, bottom: { style: 'thin', color: { argb: 'FFcbd5e0' } }, left: { style: 'thin', color: { argb: 'FFcbd5e0' } }, right: { style: 'thin', color: { argb: 'FFcbd5e0' } } };
   const LIGHT_GRAY_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFf7fafc' } };
   const BLUE_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2b6cb0' } };
   const LIGHT_BLUE_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFebf8ff' } };
-  ws.columns = [6, 20, 12, 28, 8, 15, 10, 15, 12, 12, 11, 11, 11, 11, 11, 13].map(w => ({ width: w }));
+  ws.columns = [6, 20, 12, 28, 8, 15, 10, 15, 12, 12, 11, 11, 11, 11, 11, 13, 22].map(w => ({ width: w }));
+  ws.views = [{ showGridLines: false }];   // 눈금선 숨김
 
   // 로고 + 제목 (기사 정산서와 같은 모양)
   try {
@@ -14941,7 +14942,7 @@ async function exportLnlSettle() {
       c.value = v; c.border = THIN_B;
       c.font = { name: '맑은 고딕', size: 10 };
       const isMoney = moneyCols.includes(ci + 1);
-      c.alignment = { horizontal: isMoney ? 'right' : (ci === 3 ? 'left' : 'center'), vertical: 'middle' };
+      c.alignment = { horizontal: isMoney ? 'right' : ((ci === 3 || ci === 16) ? 'left' : 'center'), vertical: 'middle', wrapText: ci === 16 };
       if(isMoney) c.numFmt = '#,##0';
     });
     ws.getRow(rowNo).height = 20;
