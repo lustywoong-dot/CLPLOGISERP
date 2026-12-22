@@ -511,6 +511,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
   <div class="tab" data-tab="settlement" onclick="switchTab('settlement')">📑 기사 정산</div>
   <div class="tab" data-tab="fixedReport" onclick="switchTab('fixedReport')">💼 고정기사 실적</div>
   <div class="tab" data-tab="receipt" onclick="switchTab('receipt')">📋 인수증 체크</div>
+  <div class="tab" data-tab="lnlSettle" onclick="switchTab('lnlSettle')">🧾 락앤락 정산</div>
   <div class="tab" data-tab="stats" onclick="switchTab('stats')">📈 통계</div>
   <div class="tab" data-tab="attendance" onclick="switchTab('attendance')">📋 출퇴근부</div>
   <div class="tab" data-tab="clientLog" onclick="switchTab('clientLog')" title="원청 무리한 오더 수행 근거 기록 (관리자 전용)">📒 원청 대응</div>
@@ -734,15 +735,15 @@ body.hide-cost-col .col-sensitive { display: none !important; }
             <b id="resVehicle" style="color:var(--primary)">-</b>
           </div>
           <div style="display:flex;justify-content:space-between;padding:2px 4px;background:white;border-radius:3px">
-            <span style="color:var(--text-light)">단가</span>
+            <span style="color:var(--text-light)">기본료</span>
             <b id="resBaseRate" style="color:var(--accent)">-</b>
           </div>
           <div style="display:flex;justify-content:space-between;padding:2px 4px;background:white;border-radius:3px">
-            <span style="color:var(--text-light)">수작업</span>
+            <span style="color:var(--text-light)">작업비</span>
             <b id="resManual">-</b>
           </div>
           <div style="display:flex;justify-content:space-between;padding:2px 4px;background:white;border-radius:3px">
-            <span style="color:var(--text-light)">왕복</span>
+            <span style="color:var(--text-light)">회송료</span>
             <b id="resRound">-</b>
           </div>
           <div style="display:flex;justify-content:space-between;padding:4px;background:#fff7ed;border:1px solid var(--accent);border-radius:3px;font-weight:700">
@@ -1005,7 +1006,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
           <input type="text" id="autoRateDisplay" readonly style="font-weight:900;font-size:14px;color:var(--accent);background:#fff8f0;border-color:var(--accent);text-align:center" value="-">
         </div>
         <div class="form-group">
-          <label>🔧 수작업비</label>
+          <label>🔧 작업비</label>
           <input type="number" id="extraWorkFee" min="0" step="1000" value="0" placeholder="0" onchange="calculateTotal()" oninput="calculateTotal()" style="font-weight:700;color:#7c3aed;text-align:center">
         </div>
         <div class="form-group" id="mjimRegionGroup" style="display:none">
@@ -1260,7 +1261,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
               <th>PLT</th>
               <th>박스</th>
               <th>원청단가</th>
-              <th>수작업</th>
+              <th>작업비</th>
               <th>대기료</th>
               <th>기사지급</th>
               <th>배차경로</th>
@@ -1796,6 +1797,39 @@ body.hide-cost-col .col-sensitive { display: none !important; }
   <!-- ============================================ -->
   <!-- 고정/반고정 기사 실적 패널 (정산 데이터 read-only 조회) -->
   <!-- ============================================ -->
+  <!-- 🧾 락앤락 정산 (WMS 종료 대응) — 배차 등록 건이 자동으로 한 줄씩 올라오고, 금액을 넣어 확정하면 제출용 엑셀로 나감 -->
+  <div id="panel-lnlSettle" class="panel">
+    <div class="card">
+      <div class="card-title"><span class="icon">🧾</span> 락앤락 정산
+        <span style="font-size:11px;font-weight:400;color:var(--text-light);margin-left:8px">배차 등록한 락앤락 건이 자동으로 올라옵니다. 금액을 넣고 <b>확정</b>하면 제출용 엑셀에 포함됩니다.</span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <label style="font-size:12px;font-weight:700">배송일자</label>
+        <button class="btn btn-sm" onclick="lnlSettleShiftDate(-1)" title="하루 전">◀</button>
+        <input type="date" id="lnlSettleDate" onchange="renderLnlSettle()" style="padding:5px 8px;font-size:13px;font-weight:700">
+        <button class="btn btn-sm" onclick="lnlSettleShiftDate(1)" title="하루 뒤">▶</button>
+        <button class="btn btn-sm" onclick="lnlSettleToday()">오늘</button>
+        <span id="lnlSettleCount" style="font-size:12px;color:var(--text-light);margin-left:6px"></span>
+        <span style="flex:1"></span>
+        <button class="btn btn-sm" onclick="lnlSettleConfirmAll()" style="background:#059669;color:white" title="이 날짜의 미확정 건을 모두 확정합니다">✔ 전체 확정</button>
+        <button class="btn btn-sm" onclick="exportLnlSettle()" style="background:#1a365d;color:white" title="확정된 건을 WMS 양식 엑셀로 내려받습니다">📥 제출용 엑셀</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="data-table" id="lnlSettleTable" style="font-size:12px;white-space:nowrap">
+          <thead><tr>
+            <th>상태</th><th>배송일자</th><th>배차번호</th><th>차량번호</th><th>기사명</th><th>연락처</th><th>스캔여부</th><th>배송권역</th><th>배송처</th><th>거래처수</th>
+            <th>기본료</th><th>경유료</th><th>회송료</th><th>작업비</th><th>대기료</th><th>기타료</th><th>운송비합계</th><th>비고</th>
+          </tr></thead>
+          <tbody id="lnlSettleBody"></tbody>
+          <tfoot id="lnlSettleFoot"></tfoot>
+        </table>
+      </div>
+      <div style="font-size:11px;color:var(--text-light);margin-top:8px">
+        기본료·회송료는 배차 등록의 단가표 값입니다(바꾸려면 배차 등록에서 수정). 경유료·작업비·대기료·기타료·비고는 여기서 바로 입력합니다. 확정한 줄은 잠기며, 고치려면 확정을 다시 눌러 풉니다.
+      </div>
+    </div>
+  </div>
+
   <div id="panel-fixedReport" class="panel">
     <div class="card">
       <div class="card-title">
@@ -5280,9 +5314,9 @@ async function loadDispatchHistory() {
 // ============================================
 const ROLE_LABELS = { admin: '관리자', dispatcher: '배차 담당', settlement: '정산 담당', viewer: '조회' };
 const ROLE_TABS = {
-  admin: ['dispatch','history','rate','clpFixed','rateRef','drivers','settlement','fixedReport','receipt','stats','attendance','clientLog','settings'],   // clientLog(원청 대응 기록)는 관리자 전용
-  dispatcher: ['dispatch','history','rate','clpFixed','rateRef','drivers','fixedReport','receipt'],
-  settlement: ['settlement','clpFixed','fixedReport','receipt'],
+  admin: ['dispatch','history','rate','clpFixed','rateRef','drivers','settlement','fixedReport','receipt','lnlSettle','stats','attendance','clientLog','settings'],   // clientLog(원청 대응 기록)는 관리자 전용
+  dispatcher: ['dispatch','history','rate','clpFixed','rateRef','drivers','fixedReport','receipt','lnlSettle'],
+  settlement: ['settlement','clpFixed','fixedReport','receipt','lnlSettle'],
   viewer: ['history','rate','clpFixed','rateRef','receipt']
 };
 
@@ -5883,6 +5917,7 @@ function switchTab(name) {
     }
   }
   if(name === 'fixedReport') { try { initFixedReport(); } catch(e) {} }
+  if(name === 'lnlSettle') { try { initLnlSettle(); } catch(e) { console.warn('락앤락 정산 표시 실패:', e.message); } }
   if(name === 'drivers') {
     // 로컬이 비어있으면 시트에서 자동 가져오기 (정산탭과 동일 패턴)
     if(getRegisteredDrivers().length === 0 && typeof isConnected === 'function' && isConnected()) {
@@ -6811,7 +6846,13 @@ function calculate() {
     if(_stopsElL && !(_aeL && _aeL.closest && _aeL.closest('#lqStopsArea'))) renderLiquorStops();
   }
   const extraFee = parseInt(document.getElementById('extraWorkFee').value) || 0;
-  const total = baseRate + manualFee + waitFee + roundFee + waypointTotal + extraFee;
+  // 🧾 락앤락 정산 탭에서 넣은 대기료·기타료 — 수정 중인 건이면 화면 합계에도 포함 (저장 금액과 일치)
+  let _lnlKeep = 0;
+  if(dispatchMode === 'locknlock' && selectedRecordId) {
+    const _lr = dispatchLog.find(r => r.id === selectedRecordId);
+    if(_lr && _isLnlCode(_lr.code)) _lnlKeep = (parseInt(_lr.waitFee) || 0) + (parseInt(_lr.etcFee) || 0);
+  }
+  const total = baseRate + manualFee + waitFee + roundFee + waypointTotal + extraFee + _lnlKeep;
   
   // 마진
   const margin = driverPay > 0 ? total - driverPay : 0;
@@ -14619,6 +14660,265 @@ function saveReceiptCheckLocal(opts) {
 // LNL: P로 시작 (P_005_01 또는 P05502)
 // 덕평: ACLP로 시작 (ACLP_180_01) + 덕평1 우리 고유 코드 CLP_055_01
 // 여주: ECLP로 시작 (ECLP_010_01)
+// ============================================
+// 🧾 락앤락 정산 (WMS 종료 대응, 2026-12)
+// - 금액은 배차 레코드 한 곳에만 저장 (이 탭은 날짜별로 보여 주고 고치는 창)
+// - 기본료=baseRate, 경유료=lqWaypointFee, 회송료=roundFee, 작업비=manualFee+extraWorkFee,
+//   대기료=waitFee, 기타료=etcFee, 운송비합계=total
+// - 확정(lnlConfirmed)한 줄만 제출용 엑셀에 나감. 확정 줄은 잠김.
+// ============================================
+function _isLnlCode(code) { return /^P[_\d]/i.test(String(code == null ? '' : code)); }
+function _lnlIsConfirmed(r) { return !!r && (r.lnlConfirmed === true || r.lnlConfirmed === 'Y'); }
+function _lnlNum(v) {
+  if(typeof v === 'number') return isFinite(v) ? Math.round(v) : 0;
+  return parseInt(String(v == null ? '' : v).replace(/[^0-9-]/g, '')) || 0;
+}
+function _lnlFees(r) {
+  const base = _lnlNum(r.baseRate), via = _lnlNum(r.lqWaypointFee), ret = _lnlNum(r.roundFee),
+        work = _lnlNum(r.manualFee) + _lnlNum(r.extraWorkFee), wait = _lnlNum(r.waitFee), etc = _lnlNum(r.etcFee);
+  return { base, via, ret, work, wait, etc, sum: base + via + ret + work + wait + etc };
+}
+function _lnlEsc(v) {
+  return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function _lnlDateOf(r) { return sanitizeDate(r.deliveryDate || r.date || ''); }
+// 멀티기사 서브코드(P_xxx-1, -2): 각 레코드에 금액 전액이 복제돼 있음 → 첫 차량 줄만 금액을 가진 것으로 봄
+function _lnlSubIdx(code) { const m = String(code || '').match(/-(\d+)$/); return m ? (parseInt(m[1], 10) || 1) : 0; }
+function _lnlSiblings(rec) {
+  const base = _getBaseCode(rec.code), date = _lnlDateOf(rec);
+  return dispatchLog.filter(r => r && r !== rec && _isLnlCode(r.code) && _getBaseCode(r.code) === base && _lnlDateOf(r) === date);
+}
+function _lnlIsFollower(rec) {
+  const my = _lnlSubIdx(rec.code);
+  if(!my) return false;
+  return _lnlSiblings(rec).some(s => { const i = _lnlSubIdx(s.code); return i > 0 && i < my; });
+}
+function _lnlRowsOf(date) {
+  // ⚠ dispatchLog를 직접 정렬하지 않음 — 걸러낸 복사본만 정렬
+  const rows = dispatchLog.filter(r => r && _isLnlCode(r.code) && _lnlDateOf(r) === date);
+  return [...rows].sort((a, b) => String(a.code || '').localeCompare(String(b.code || ''), 'ko', { numeric: true }));
+}
+function _lnlStopCount(r) {
+  const n = Array.isArray(r.liquorStops) ? r.liquorStops.filter(s => s && (s.name || s.addr || s.clientName || s.delivery)).length : 0;
+  return 1 + n;
+}
+function _lnlScanned(r) {
+  try {
+    const c = _findReceiptCheck('LNL', _lnlDateOf(r), _getBaseCode(r.code));
+    return !!(c && c.scanned);
+  } catch(e) { return false; }
+}
+
+function initLnlSettle() {
+  const el = document.getElementById('lnlSettleDate');
+  if(el && !el.value) el.value = getTodayStr();
+  renderLnlSettle();
+}
+function lnlSettleToday() {
+  const el = document.getElementById('lnlSettleDate');
+  if(el) el.value = getTodayStr();
+  renderLnlSettle();
+}
+function lnlSettleShiftDate(delta) {
+  const el = document.getElementById('lnlSettleDate');
+  if(!el) return;
+  const p = String(el.value || getTodayStr()).split('-').map(n => parseInt(n, 10));
+  const d = new Date(p[0], (p[1] || 1) - 1, (p[2] || 1) + delta);
+  el.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  renderLnlSettle();
+}
+
+function renderLnlSettle() {
+  const body = document.getElementById('lnlSettleBody');
+  const foot = document.getElementById('lnlSettleFoot');
+  const dateEl = document.getElementById('lnlSettleDate');
+  if(!body || !dateEl) return;
+  const date = dateEl.value || getTodayStr();
+  const rows = _lnlRowsOf(date);
+  const cntEl = document.getElementById('lnlSettleCount');
+  if(rows.length === 0) {
+    body.innerHTML = '<tr><td colspan="18" style="text-align:center;padding:24px;color:var(--text-light)">이 날짜에 등록된 락앤락 배차가 없습니다.</td></tr>';
+    if(foot) foot.innerHTML = '';
+    if(cntEl) cntEl.textContent = '0건';
+    return;
+  }
+  const money = n => (n || 0).toLocaleString();
+  const tot = { base: 0, via: 0, ret: 0, work: 0, wait: 0, etc: 0, sum: 0 };
+  let confirmed = 0, vehicles = 0;
+  const inp = (r, field, val, locked) => locked
+    ? `<td class="amount">${money(val)}</td>`
+    : `<td style="padding:2px"><input type="text" inputmode="numeric" value="${val ? money(val) : ''}" placeholder="0" onchange="lnlSettleEdit('${_lnlEsc(r.id)}','${field}',this.value)" onfocus="this.select()" style="width:78px;text-align:right;padding:4px 6px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px"></td>`;
+  body.innerHTML = rows.map(r => {
+    const f = _lnlFees(r);
+    const conf = _lnlIsConfirmed(r);
+    const follower = _lnlIsFollower(r);
+    const mismatch = !follower && f.sum !== _lnlNum(r.total);
+    const locked = conf || follower || mismatch;
+    if(conf) confirmed++;
+    if(!follower) { vehicles++; Object.keys(tot).forEach(k => tot[k] += f[k]); }
+    const stBtn = `<button class="btn btn-sm" onclick="lnlSettleConfirm('${_lnlEsc(r.id)}', ${conf ? 'false' : 'true'})" title="${conf ? '눌러서 확정을 풉니다' : '금액 입력을 마쳤으면 눌러 확정합니다'}" style="padding:3px 8px;font-size:11px;${conf ? 'background:#059669;color:white' : 'background:#fff;color:#b45309;border:1px solid #f59e0b'}">${conf ? '✔ 확정' : '미확정'}</button>`;
+    const amt = follower
+      ? `<td colspan="7" style="text-align:center;color:var(--text-light);font-size:11px">같은 오더의 첫 차량 줄에 금액 합산</td>`
+      : `<td class="amount">${money(f.base)}</td>${inp(r, 'via', f.via, locked)}<td class="amount">${money(f.ret)}</td>${inp(r, 'work', f.work, locked)}${inp(r, 'wait', f.wait, locked)}${inp(r, 'etc', f.etc, locked)}<td class="amount" style="font-weight:700">${money(f.sum)}${mismatch ? ` <span title="배차의 총매출(${money(_lnlNum(r.total))})과 항목 합이 다릅니다. 배차 등록에서 이 건을 열어 다시 저장하면 맞춰집니다." style="color:#dc2626;cursor:help">⚠</span>` : ''}</td>`;
+    const note = conf
+      ? `<td style="text-align:left">${_lnlEsc(r.lnlNote || '')}</td>`
+      : `<td style="padding:2px"><input type="text" value="${_lnlEsc(r.lnlNote || '')}" onchange="lnlSettleEdit('${_lnlEsc(r.id)}','note',this.value)" style="width:150px;padding:4px 6px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px"></td>`;
+    return `<tr style="${conf ? 'background:#f0fdf4' : ''}">
+      <td>${stBtn}</td><td>${_lnlEsc(_lnlDateOf(r))}</td><td>${_lnlEsc(r.code)}</td><td>${_lnlEsc(r.vehicleNo || '')}</td><td>${_lnlEsc(r.driverName || '')}</td><td>${_lnlEsc(r.driverPhone || '')}</td>
+      <td>${_lnlScanned(r) ? '<span style="color:#059669;font-weight:700">완료</span>' : '<span style="color:#b45309">미완료</span>'}</td>
+      <td>${_lnlEsc(r.delivery || '')}</td><td style="text-align:left">${_lnlEsc(r.clientName || '')}</td><td>${_lnlStopCount(r)}</td>
+      ${amt}${note}
+    </tr>`;
+  }).join('');
+  if(foot) foot.innerHTML = `<tr style="font-weight:700;background:#f1f5f9"><td colspan="10" style="text-align:right;padding-right:10px">합계 (${vehicles}대)</td>
+    <td style="text-align:center">${money(tot.base)}</td><td style="text-align:center">${money(tot.via)}</td><td style="text-align:center">${money(tot.ret)}</td><td style="text-align:center">${money(tot.work)}</td><td style="text-align:center">${money(tot.wait)}</td><td style="text-align:center">${money(tot.etc)}</td><td style="text-align:center">${money(tot.sum)}</td><td></td></tr>`;
+  if(cntEl) cntEl.textContent = rows.length + '건 · 확정 ' + confirmed + ' · 미확정 ' + (rows.length - confirmed);
+}
+
+// 고친 레코드를 저장하고 시트로 보냄 (실패하면 자동 재전송 대기열에 남김)
+const _lnlPushTimers = {};
+function _lnlPersist(recs) {
+  recs.forEach(r => _markPendingPush(r.id, true));   // 전송 전까지 동기화가 옛 값으로 덮지 않게
+  saveDispatchHistory();
+  recs.forEach(r => {
+    const id = r.id;
+    clearTimeout(_lnlPushTimers[id]);
+    const push = async () => {
+      // 배차 저장 직후 첫 전송과 겹치면 시트에 같은 건이 두 줄 생길 수 있어 잠시 미룸
+      if(_saveDispatchInProgress || Date.now() - _lastSaveTime < 8000) { _lnlPushTimers[id] = setTimeout(push, 3000); return; }
+      delete _lnlPushTimers[id];
+      const r2 = dispatchLog.find(x => x && String(x.id) === String(id));
+      if(!r2) { _markPendingPush(id, false); return; }
+      if(!isConnected()) { _markPendingPush(id, false); return; }
+      let res = null;
+      try { res = await saveToSheet(r2); } catch(e) {}
+      _markPendingPush(id, !(res && res.success));
+    };
+    _lnlPushTimers[id] = setTimeout(push, 800);
+  });
+}
+
+function lnlSettleEdit(id, field, raw) {
+  const rec = dispatchLog.find(r => r && String(r.id) === String(id));
+  if(!rec) { renderLnlSettle(); return; }
+  if(_lnlIsConfirmed(rec)) { showToast('⚠ 확정된 건입니다. 확정을 풀고 수정하세요'); renderLnlSettle(); return; }
+  const sibs = _lnlSiblings(rec);
+  if(field === 'note') {
+    const v = String(raw == null ? '' : raw).trim();
+    if((rec.lnlNote || '') === v) return;
+    rec.lnlNote = v;
+    _lnlPersist([rec]);
+    return;
+  }
+  if(_lnlIsFollower(rec)) { renderLnlSettle(); return; }
+  const before = _lnlFees(rec);
+  if(before.sum !== _lnlNum(rec.total)) {
+    showToast('⚠ 이 건은 배차 총매출과 항목 합이 달라 여기서 고칠 수 없습니다. 배차 등록에서 열어 다시 저장해 주세요', 6000);
+    renderLnlSettle(); return;
+  }
+  const v = Math.max(0, _lnlNum(raw));
+  if(field === 'via') rec.lqWaypointFee = v;
+  else if(field === 'work') rec.extraWorkFee = v - _lnlNum(rec.manualFee);   // 자동 작업비(manualFee)는 그대로 두고 차이만 조정
+  else if(field === 'wait') rec.waitFee = v;
+  else if(field === 'etc') rec.etcFee = v;
+  else { renderLnlSettle(); return; }
+  const after = _lnlFees(rec);
+  if(after.sum === before.sum) { renderLnlSettle(); return; }
+  rec.total = after.sum;
+  rec.margin = _lnlNum(rec.driverPay) > 0 ? rec.total - _lnlNum(rec.driverPay) : 0;
+  // 같은 오더의 다른 차량 레코드에도 금액을 똑같이 복제 (기존 저장 방식과 동일하게 유지)
+  sibs.forEach(s => {
+    s.lqWaypointFee = rec.lqWaypointFee; s.extraWorkFee = rec.extraWorkFee; s.waitFee = rec.waitFee; s.etcFee = rec.etcFee;
+    s.total = rec.total;
+    s.margin = _lnlNum(s.driverPay) > 0 ? s.total - _lnlNum(s.driverPay) : 0;
+  });
+  _lnlPersist([rec].concat(sibs));
+  renderLnlSettle();
+}
+
+function lnlSettleConfirm(id, on) {
+  const rec = dispatchLog.find(r => r && String(r.id) === String(id));
+  if(!rec) { renderLnlSettle(); return; }
+  if(on && !_lnlIsFollower(rec) && _lnlFees(rec).sum !== _lnlNum(rec.total)) {
+    showToast('⚠ 배차 총매출과 항목 합이 달라 확정할 수 없습니다. 배차 등록에서 열어 다시 저장해 주세요', 6000);
+    return;
+  }
+  const group = [rec].concat(_lnlSiblings(rec));
+  group.forEach(r => { r.lnlConfirmed = !!on; });
+  _lnlPersist(group);
+  renderLnlSettle();
+}
+
+function lnlSettleConfirmAll() {
+  const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
+  const targets = _lnlRowsOf(date).filter(r => !_lnlIsConfirmed(r) && (_lnlIsFollower(r) || _lnlFees(r).sum === _lnlNum(r.total)));
+  if(targets.length === 0) { showToast('ℹ 확정할 미확정 건이 없습니다'); return; }
+  if(!confirm(date + ' 락앤락 ' + targets.length + '건을 모두 확정합니다.\n금액 입력을 마쳤는지 확인해 주세요.')) return;
+  targets.forEach(r => { r.lnlConfirmed = true; });
+  _lnlPersist(targets);
+  renderLnlSettle();
+  showToast('✅ ' + targets.length + '건 확정');
+}
+
+// 제출용 엑셀 — KCTC WMS 출력과 같은 칸 순서. 내부 배차번호·기사 지급액·마진은 넣지 않음
+const LNL_WMS_HEADERS = ['순번','물류센터','상태','일자','운송사','배차번호','차량명','톤','간편번호','차량번호','기사명','연락처','입차예정시간','권역',
+  '기본료','경유료','회송료','작업비','대기료','기타료','비용합계','거래처','통합거래처수','회전','당일배송량계(Box)','화주','화주명','배송처','배송처명','통합거래처',
+  '배송BOX','배송EA','수기BOX','CBM','KG','비고','비고1','송장스캔'];
+function _lnlExportRows(date) {
+  const out = [];
+  let no = 0;
+  _lnlRowsOf(date).filter(_lnlIsConfirmed).forEach(r => {
+    const follower = _lnlIsFollower(r);
+    const f = _lnlFees(r);
+    const boxes = _lnlNum(r.boxes);
+    const stops = _lnlStopCount(r);
+    no++;
+    out.push([no, 'KCTC 이천3 지하층(KCTC) 센터', '확정', _lnlDateOf(r), 'CLP', '', '', r.vehicle || '', '', r.vehicleNo || '', r.driverName || '', r.driverPhone || '', '', r.delivery || '',
+      follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum,
+      stops, stops, 1, boxes, 'LNL', '락앤락', '', r.clientName || '', '',
+      boxes, '', '', '', '', r.lnlNote || '', r.docNo || '', _lnlScanned(r) ? 'O' : 'X']);
+  });
+  return out;
+}
+async function exportLnlSettle() {
+  const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
+  const all = _lnlRowsOf(date);
+  if(all.length === 0) { showToast('⚠ 이 날짜에 락앤락 배차가 없습니다'); return; }
+  const rows = _lnlExportRows(date);
+  if(rows.length === 0) { showToast('⚠ 확정된 건이 없습니다. 금액을 넣고 확정한 뒤 내려받으세요', 5000); return; }
+  const pendingCnt = all.length - all.filter(_lnlIsConfirmed).length;
+  if(pendingCnt > 0 && !confirm('미확정 ' + pendingCnt + '건은 엑셀에 들어가지 않습니다.\n확정된 ' + rows.length + '건만 내려받을까요?')) return;
+  if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('락앤락 ' + date);
+  ws.addRow(LNL_WMS_HEADERS);
+  rows.forEach(r => ws.addRow(r));
+  const moneyCols = [15, 16, 17, 18, 19, 20, 21];
+  const sumRow = LNL_WMS_HEADERS.map(() => '');
+  sumRow[13] = '합계';
+  moneyCols.forEach(c => { sumRow[c - 1] = rows.reduce((s, r) => s + (r[c - 1] || 0), 0); });
+  ws.addRow(sumRow);
+  const thin = { style: 'thin', color: { argb: 'FF94A3B8' } };
+  ws.eachRow((row, ri) => {
+    row.eachCell({ includeEmpty: true }, (cell, ci) => {
+      cell.font = { name: '맑은 고딕', size: 10, bold: ri === 1 || ri === ws.rowCount };
+      cell.border = { top: thin, bottom: thin, left: thin, right: thin };
+      cell.alignment = { vertical: 'middle', horizontal: (ri > 1 && moneyCols.includes(ci)) ? 'right' : 'center' };
+      if(ri === 1) { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1A365D' } }; cell.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; }
+      if(ri > 1 && moneyCols.includes(ci)) cell.numFmt = '#,##0';
+    });
+  });
+  LNL_WMS_HEADERS.forEach((h, i) => { ws.getColumn(i + 1).width = [2, 29].includes(i + 1) ? 26 : (moneyCols.includes(i + 1) ? 11 : Math.max(8, h.length * 2 + 2)); });
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '락앤락_정산_' + date + '.xlsx';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  showToast('📥 제출용 엑셀 ' + rows.length + '건 내려받기 완료');
+}
+
 function getReceiptClient(code) {
   if(!code) return null;
   const c = String(code).toUpperCase().replace(/[_\-\s]/g, '');
@@ -20478,7 +20778,9 @@ function _calcSyncHash(d) {
 // 시트 동기화 시 로컬 전용 필드 보존 (시트에 없는 필드를 기존 로컬 데이터에서 병합)
 // ⚠ arrivalTime(입차시간)은 시트 컬럼에 없어 pull 시 사라지던 값 → 로컬 보존 대상에 포함.
 //    시트 Apps Script를 '입차시간' 컬럼이 있는 최신본으로 교체하면 다른 PC와도 공유됨.
-const _LOCAL_ONLY_FIELDS = ['arrivalTime','lqWeight','lqCenter','lqFloor','lqDocCount','lqOfficeDoc','lqWaypointFee','liquorStops','cargoWeight','isMixed','mixedMjimIdx','mixedMjimSize','hapjimGroup','stickyMemo','isReturn','customRate','refNo','lqActualCost'];
+// etcFee(기타료)·lnlConfirmed(정산 확정)·docNo(납품문서)·lqWaypointFee(경유료)는 시트 Apps Script를
+//    해당 컬럼이 있는 최신본으로 교체하면 다른 PC와 공유됨. 교체 전·빈 칸일 때는 이 PC 값 보존.
+const _LOCAL_ONLY_FIELDS = ['etcFee','lnlConfirmed','lnlNote','docNo','arrivalTime','lqWeight','lqCenter','lqFloor','lqDocCount','lqOfficeDoc','lqWaypointFee','liquorStops','cargoWeight','isMixed','mixedMjimIdx','mixedMjimSize','hapjimGroup','stickyMemo','isReturn','customRate','refNo','lqActualCost'];
 function _mergeLocalFields(sheetData) {
   const localMap = {};
   dispatchLog.forEach(r => { if(r.id) localMap[r.id] = r; });
@@ -21264,6 +21566,19 @@ async function saveDispatch(closeAfter) {
       refNo: dispatchMode === 'general' ? (document.getElementById('genRefNo')?.value || '') : '',
       createdBy: getUserName() || '-'
     };
+    // 🧾 락앤락 정산 탭에서 넣은 대기료·기타료는 이 폼에 입력칸이 없음
+    //    → 수정 저장 때 0으로 덮이지 않게 기존 값을 이어받아 합계에 포함 (기타료는 레코드에 그대로 남음)
+    //    합계가 달라지면 '확정'을 풀어 제출 자료가 조용히 바뀌지 않게 함
+    const _lnlPrev = _rowTargets[di];
+    if(_lnlPrev && _isLnlCode(_recObj.code)) {
+      const _pw = parseInt(_lnlPrev.waitFee) || 0, _pe = parseInt(_lnlPrev.etcFee) || 0;
+      if(_pw || _pe) {
+        _recObj.waitFee = _pw;
+        _recObj.total = (parseInt(_recObj.total) || 0) + _pw + _pe;
+        _recObj.margin = driverPay > 0 ? _recObj.total - driverPay : 0;
+      }
+      if(_lnlPrev.lnlConfirmed && _recObj.total !== (parseInt(_lnlPrev.total) || 0)) _recObj.lnlConfirmed = false;
+    }
     records.push(_recObj);
     _recTargetMap.set(_recObj, _rowTargets[di]);
     _recRowMap.set(_recObj, di);
