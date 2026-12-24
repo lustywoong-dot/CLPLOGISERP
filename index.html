@@ -21059,6 +21059,11 @@ async function autoSync() {
         _replaceDispatchFromSheet(data.data);   // 로컬 전용 필드·전송 대기 수정본 보존 + 다른 PC 삭제 반영
         renderHistory();
         renderInlineHistory();
+        // 🧾 락앤락 정산 탭을 보고 있으면 다른 PC 변경을 표에 반영 (입력 중인 칸이 있으면 건드리지 않음)
+        try {
+          const _lp = document.getElementById('panel-lnlSettle');
+          if(_lp && _lp.classList.contains('active') && !_lp.contains(document.activeElement)) renderLnlSettle();
+        } catch(e) {}
         // 새 건이 추가됐을 때 관리자 PC에 알림
         const added = dispatchLog.length - prevCount;
         if(_lastSyncHash !== '' && added > 0) {
