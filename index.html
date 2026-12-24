@@ -1017,6 +1017,10 @@ body.hide-cost-col .col-sensitive { display: none !important; }
           <label>➕ 기타료</label>
           <input type="number" id="lnlEtcFee" min="0" step="1000" value="0" placeholder="0" onchange="calculateTotal()" oninput="calculateTotal()" title="락앤락 정산 탭의 기타료와 같은 값입니다" style="font-weight:700;color:#0f766e;text-align:center">
         </div>
+        <div class="form-group" id="lnlDocNoGroup">
+          <label>📄 납품문서</label>
+          <input type="text" id="lnlDocNo" placeholder="납품문서 번호" autocomplete="off" title="락앤락 오더의 납품문서 번호 (오더 붙여넣기 시 자동 입력)" style="text-align:center">
+        </div>
         <div class="form-group" id="mjimRegionGroup" style="display:none">
           <label>M짐 권역</label>
           <select id="mjimRegion" onchange="calculate()">
@@ -4080,7 +4084,7 @@ function loadRecord(id) {
   document.getElementById('deliveryPhone').value = r.deliveryPhone || '';
   document.getElementById('boxCount').value = r.boxes || 0;
   document.getElementById('extraWorkFee').value = r.extraWorkFee || 0;
-  { const _w = document.getElementById('lnlWaitFee'), _e = document.getElementById('lnlEtcFee'); if(_w) _w.value = parseInt(r.waitFee) || 0; if(_e) _e.value = parseInt(r.etcFee) || 0; }
+  { const _w = document.getElementById('lnlWaitFee'), _e = document.getElementById('lnlEtcFee'); if(_w) _w.value = parseInt(r.waitFee) || 0; if(_e) _e.value = parseInt(r.etcFee) || 0; const _dn = document.getElementById('lnlDocNo'); if(_dn) _dn.value = (r.docNo === undefined || r.docNo === null) ? '' : String(r.docNo); }
   // 기사 정보를 다중 입력 행에 로드
   resetDriverRows();
   const firstRow = document.querySelector('#driverRows .driver-row');
@@ -6755,6 +6759,14 @@ function calculate() {
   // 차량 결정
   let vehicle = document.getElementById('vehicleTon').value;
   const recommended = recommendVehicle(plt);
+  // 🧾 락앤락 자체 번호 건: 번호에 차량 정보가 없고 PLT도 비어 있으면 '다마스'로 자동 지정하지 않는다 (단가 오류 방지) → 차량 선택 대기
+  if(!vehicle && plt <= 0 && _lnlNeedsVehicle()) {
+    resultBox.classList.remove('show');
+    document.getElementById('autoRateDisplay').value = '-';
+    const _vs = document.getElementById('vehicleTon'); if(_vs) _vs.style.borderColor = '#dc2626';
+    return;
+  }
+  { const _vs = document.getElementById('vehicleTon'); if(_vs && _vs.style.borderColor === 'rgb(220, 38, 38)') _vs.style.borderColor = ''; }
   if(!vehicle) {
     vehicle = recommended;
     document.getElementById('vehicleTon').value = vehicle;
@@ -6857,7 +6869,7 @@ function calculate() {
   const extraFee = parseInt(document.getElementById('extraWorkFee').value) || 0;
   // 🧾 락앤락 대기료·기타료 (락앤락 모드에서만 입력칸 표시, 락앤락 정산 탭과 같은 값)
   const _lnlFeeOn = dispatchMode === 'locknlock';
-  ['lnlWaitFeeGroup','lnlEtcFeeGroup'].forEach(id => { const g = document.getElementById(id); if(g) g.style.display = _lnlFeeOn ? '' : 'none'; });
+  ['lnlWaitFeeGroup','lnlEtcFeeGroup','lnlDocNoGroup'].forEach(id => { const g = document.getElementById(id); if(g) g.style.display = _lnlFeeOn ? '' : 'none'; });
   const _lnlKeep = _lnlFeeOn ? (Math.max(0, parseInt(document.getElementById('lnlWaitFee')?.value) || 0) + Math.max(0, parseInt(document.getElementById('lnlEtcFee')?.value) || 0)) : 0;
   const total = baseRate + manualFee + waitFee + roundFee + waypointTotal + extraFee + _lnlKeep;
   
@@ -8346,7 +8358,7 @@ function resetForm() {
   document.getElementById('deliveryPhone').value = '';
   document.getElementById('autoRateDisplay').value = '-';
   document.getElementById('extraWorkFee').value = '0';
-  { const _w = document.getElementById('lnlWaitFee'), _e = document.getElementById('lnlEtcFee'); if(_w) _w.value = '0'; if(_e) _e.value = '0'; }
+  { const _w = document.getElementById('lnlWaitFee'), _e = document.getElementById('lnlEtcFee'); if(_w) _w.value = '0'; if(_e) _e.value = '0'; const _dn = document.getElementById('lnlDocNo'); if(_dn) _dn.value = ''; }
   document.getElementById('mixedCargoCheck').checked = false;
   document.getElementById('mixedMjimArea').style.display = 'none';
   document.getElementById('smsContent').value = '';
@@ -8721,7 +8733,7 @@ function setDispatchMode(mode) {
   if(prevMode === 'liquor') _leaveLqActualCost(mode);   // 실비건 직접입력이 다른 모드로 새지 않게
   dispatchMode = mode;
   // 🧾 락앤락 대기료·기타료 입력칸은 락앤락 모드에서만 표시
-  ['lnlWaitFeeGroup','lnlEtcFeeGroup'].forEach(id => { const g = document.getElementById(id); if(g) g.style.display = mode === 'locknlock' ? '' : 'none'; });
+  ['lnlWaitFeeGroup','lnlEtcFeeGroup','lnlDocNoGroup'].forEach(id => { const g = document.getElementById(id); if(g) g.style.display = mode === 'locknlock' ? '' : 'none'; });
   // 전환할 모드 데이터 복원
   restoreModeData(mode);
 
@@ -9405,6 +9417,13 @@ async function _lnlCodeUsedOnSheet(code) {
       return false;
     } finally { if(_tmo) clearTimeout(_tmo); }
   } catch(e) { return null; }
+}
+
+// 락앤락 자체 번호(P_YYYYMMDD_NNNN) 건인지 — 이 번호에는 차량 정보가 없어 차량을 직접 골라야 함
+function _lnlNeedsVehicle() {
+  if(dispatchMode !== 'locknlock') return false;
+  const c = (document.getElementById('dispatchCode') || {}).value || '';
+  return _LNL_OWN_CODE_RE.test(String(c).trim().replace(/-\d+$/, ''));
 }
 
 // 락앤락 모드에서 코드칸이 비어 있을 때만 자동 채번 (직원이 넣은 코드는 덮어쓰지 않음, 수정 중인 건 제외)
@@ -10492,6 +10511,24 @@ function parseOrder() {
   }
 }
 
+// 락앤락 새 오더의 '차량' 칸 글자(1t, 5t 축 …) 또는 PLT 수 → ERP 차량 이름
+// PLT 기준은 락앤락 양식의 대응표: 1→라보, 2→1톤, 3→2.5톤, 4→3.5톤, 5~10→5톤, 11~14→5톤축, 15~18→11톤
+function _lnlVehicleFromOrder(vehTxt, plt) {
+  const t = String(vehTxt || '').replace(/\s+/g, '').toLowerCase();
+  const map = { '다마스':'다마스', '라보':'라보', '1t':'1톤', '1톤':'1톤', '2.5t':'2.5톤', '2.5톤':'2.5톤', '3.5t':'3.5톤', '3.5톤':'3.5톤',
+                '5t':'5톤', '5톤':'5톤', '5t축':'5톤축', '5톤축':'5톤축', '11t':'11톤', '11톤':'11톤' };
+  if(map[t]) return map[t];
+  const n = parseInt(plt, 10) || 0;
+  if(n === 1) return '라보';
+  if(n === 2) return '1톤';
+  if(n === 3) return '2.5톤';
+  if(n === 4) return '3.5톤';
+  if(n >= 5 && n <= 10) return '5톤';
+  if(n >= 11 && n <= 14) return '5톤축';
+  if(n >= 15 && n <= 18) return '11톤';
+  return '';
+}
+
 function parseExcelRow(raw) {
   // 탭 또는 | 구분
   let parts;
@@ -10510,6 +10547,34 @@ function parseExcelRow(raw) {
   console.log('📋 오더 분석:', parts.length + '칼럼 (유효 ' + nonEmpty.length + '개)');
   console.log('   내용:', parts.slice(0,10).join(' | '));
   
+  // ============================================
+  // N) 락앤락 새 오더 양식 (WMS 종료 이후, 배차코드 없음)
+  // 구조: 배송일자 | PLT | 차량 | 구분(대리점·특판) | 배송처명 | 비고 | BOX | 납품문서 | 배차정보
+  // '구분' 칸을 기준점으로 앞뒤 칸을 읽는다 (맨 앞 빈 칸이 딸려 와도 맞게 읽힘)
+  // ============================================
+  const _gi = parts.findIndex(p => p === '대리점' || p === '특판');
+  if(_gi >= 3 && parts.length < 15 && /^\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(parts[_gi - 3]) && parts[_gi + 1]
+     && !parts.some(p => /^P[_\d]/i.test(p) || /^[EA]?CLP[_\-]?\d/i.test(p))) {
+    parsedOrder._lnlNewOrder = true;
+    parsedOrder.shipper = '락앤락'; parsedOrder._shipperMode = 'locknlock';
+    const _d = sanitizeDate(parts[_gi - 3].split(' ')[0]);
+    if(_d) parsedOrder.date = _d;
+    const _pltTxt = parts[_gi - 2] || '', _vehTxt = parts[_gi - 1] || '';
+    const _pn = (_pltTxt.match(/(\d{1,2})\s*$/) || [])[1];
+    if(_pn) parsedOrder.plt = String(parseInt(_pn, 10));
+    const _veh = _lnlVehicleFromOrder(_vehTxt, _pn ? parseInt(_pn, 10) : 0);
+    if(_veh) parsedOrder.vehicle = _veh;
+    parsedOrder.clientName = parts[_gi + 1];
+    const _bx = parseInt(String(parts[_gi + 3] || '').replace(/,/g, ''), 10);
+    if(_bx > 0) parsedOrder.boxes = _bx;
+    const _doc = String(parts[_gi + 4] || '').trim();
+    if(_doc) parsedOrder.docNo = _doc;
+    // 새 양식은 '이름(010-…)' 꼴이 많음 → 괄호를 풀어 이름·전화로 읽히게 함
+    if(parts[_gi + 2]) parseMemoField(parts[_gi + 2].replace(/\(\s*(0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4})\s*\)/g, ' $1'));
+    parsedOrder._detectLog = '락앤락 새 양식: 구분=[' + _gi + '] PLT=' + (_pltTxt || '-') + ' 차량=' + (_vehTxt || '-') + ' → ' + (_veh || '직접 선택');
+    return;
+  }
+
   // ============================================
   // A) 원청 ERP 전체 행 (15칼럼 이상)
   // 구조: 순번|물류센터|상태|일자|운송사|차량(코드)|코드|톤|간편번호|차량번호|기사명|연락처|입차예정|권역|기본료|...|거래처|...|배송량|화주||배송처코드|배송처명|...|비고|비고1|...
@@ -10835,7 +10900,8 @@ function showPreview() {
   
   const fields = [
     ['배송일자', parsedOrder.date || '-'],
-    ['배차코드', parsedOrder.dispatchCode || '-'],
+    ['배차코드', parsedOrder.dispatchCode || (parsedOrder._lnlNewOrder ? '자동 부여' : '-')],
+    ...(parsedOrder._lnlNewOrder ? [['차량', parsedOrder.vehicle || '직접 선택'], ['박스', parsedOrder.boxes || '-'], ['납품문서', parsedOrder.docNo || '-']] : []),
     ['거래처명', parsedOrder.clientName || '-'],
     ['수량', parsedOrder.plt || '-'],
     ['도착시간', parsedOrder.arrivalTime || '-'],
@@ -11015,6 +11081,23 @@ function applyOrder() {
     document.getElementById('deliveryDate').value = tomorrow.getFullYear()+'-'+String(tomorrow.getMonth()+1).padStart(2,'0')+'-'+String(tomorrow.getDate()).padStart(2,'0');
   }
   if(parsedOrder.plt) document.getElementById('palletCount').value = parsedOrder.plt;
+  // 🧾 락앤락 새 오더 양식: 박스·납품문서 입력 + 배차코드가 없으므로 자체 번호 부여 (배송일이 정해진 뒤에)
+  if(parsedOrder._lnlNewOrder) {
+    // 앞 건에서 남은 값이 새 건에 섞이지 않게, 오더에 없는 칸은 비운다 (차량이 남으면 단가가 틀리게 계산됨)
+    const _setv = (id, v) => { const el = document.getElementById(id); if(el) el.value = v; };
+    _setv('palletCount', parsedOrder.plt || '');
+    _setv('vehicleTon', parsedOrder.vehicle || '');
+    _setv('boxCount', parsedOrder.boxes || 0);
+    _setv('deliveryDetailAddr', parsedOrder.address || '');
+    if(!parsedOrder.address) _setv('deliveryRegion', '');
+    _setv('deliveryContact', parsedOrder.contact || '');
+    _setv('deliveryPhone', parsedOrder.phone || '');
+    _setv('memo', '');
+    _setv('lnlWaitFee', '0'); _setv('lnlEtcFee', '0');
+    _setv('lnlDocNo', parsedOrder.docNo || '');
+    document.getElementById('dispatchCode').value = '';   // 앞 건의 코드가 남아 있으면 그 건을 덮어쓰게 됨
+    autoFillLnlCode();
+  }
   
   // 요청사항 + 도착시간 → 비고에 통합
   let memoItems = [];
@@ -21300,6 +21383,12 @@ async function saveDispatch(closeAfter) {
         return;
       }
     }
+    // 🧾 락앤락 자체 번호 건: 차량도 PLT도 없으면 저장 시 '다마스' 단가로 들어가므로 먼저 차량을 고르게 함
+    if(_lnlNeedsVehicle() && !document.getElementById('vehicleTon').value && !(parseInt(document.getElementById('palletCount').value) > 0)) {
+      showToast('⚠ 차량 톤수를 선택하세요 — 새 배차번호에는 차량 정보가 없습니다', 5000);
+      document.getElementById('vehicleTon').focus();
+      return;
+    }
     let code = document.getElementById('dispatchCode').value.trim();
     // 🧾 락앤락 자체 번호: 새 건인데 같은 번호가 이미 있으면(다른 PC가 먼저 사용) 다음 번호로 바꿈 — 남의 배차를 덮어쓰지 않게
     if(dispatchMode === 'locknlock' && _LNL_OWN_CODE_RE.test(code) && !(selectedRecordId && dispatchLog.some(r => r.id === selectedRecordId))) {
@@ -21812,7 +21901,7 @@ async function saveDispatch(closeAfter) {
       createdBy: getUserName() || '-'
     };
     // 🧾 락앤락: 기타료 저장 + 합계가 달라지면 '확정'을 풀어 제출 자료가 조용히 바뀌지 않게 함
-    if(dispatchMode === 'locknlock') _recObj.etcFee = _lnlEtcIn;
+    if(dispatchMode === 'locknlock') { _recObj.etcFee = _lnlEtcIn; _recObj.docNo = (document.getElementById('lnlDocNo')?.value || '').trim(); }
     const _lnlPrev = _rowTargets[di];
     if(_lnlPrev && _lnlIsConfirmed(_lnlPrev) && _recObj.total !== (parseInt(_lnlPrev.total) || 0)) _recObj.lnlConfirmed = false;
     records.push(_recObj);
