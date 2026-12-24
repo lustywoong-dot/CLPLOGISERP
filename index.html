@@ -896,7 +896,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
       <div id="stdFormRow1" class="form-grid" style="grid-template-columns:130px 1fr 80px 1fr">
         <div class="form-group">
           <label>배차코드 <span style="color:var(--danger);font-weight:700">*필수</span></label>
-          <input type="text" id="dispatchCode" placeholder="P01001" autocomplete="off" style="border-color:var(--accent);font-weight:600" oninput="checkCodeDuplicate();onCoreFieldChange();autoDetectCenter();validateLiquorCodeCenter();validateCodeMode()" onfocus="autoFillHJCode()">
+          <input type="text" id="dispatchCode" placeholder="P01001" autocomplete="off" style="border-color:var(--accent);font-weight:600" oninput="checkCodeDuplicate();onCoreFieldChange();autoDetectCenter();validateLiquorCodeCenter();validateCodeMode()" onfocus="autoFillHJCode();autoFillLnlCode()">
           <span id="codeError" style="font-size:11px;color:var(--danger);display:none">⚠ 이미 사용된 코드입니다</span>
           <span id="codeCenterError" style="font-size:11px;color:#dc2626;display:none;font-weight:700;margin-top:2px"></span>
           <div id="hapjimPanel" style="display:none;margin-top:6px;padding:8px;background:#fefce8;border:1px solid #fde047;border-radius:6px">
@@ -9365,6 +9365,38 @@ function generateHJCode(prefix) {
     if(m[1] === ymd) { const n = parseInt(m[2], 10) || 0; if(n > max) max = n; }
   });
   return pfx + '-' + ymd + '-' + String(max + 1).padStart(2, '0');
+}
+
+// 🧾 락앤락 자체 배차번호 (WMS 종료 대응, 2026-12-26 배송분부터) — P_YYYYMMDD_NNNN (배송일 기준)
+// ※ WMS 코드(P_010_11 등)와 달리 번호에 차량 정보가 없음 → 차량은 직접 선택
+const LNL_OWN_CODE_FROM = '2026-12-26';
+const _LNL_OWN_CODE_RE = /^P_(\d{8})_(\d{4})$/i;
+function _lnlCodeYmd() {
+  const v = (document.getElementById('deliveryDate') || {}).value || (document.getElementById('dispatchDate') || {}).value || '';
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? (m[1] + m[2] + m[3]) : getTodayStr().replace(/-/g, '');
+}
+// 같은 배송일의 기존 번호를 훑어 다음 일련번호 (멀티기사 -1,-2 접미사는 떼고 비교)
+function generateLnlCode() {
+  const ymd = _lnlCodeYmd();
+  let max = 0;
+  dispatchLog.forEach(r => {
+    const m = String((r && r.code) || '').replace(/-\d+$/, '').match(_LNL_OWN_CODE_RE);
+    if(m && m[1] === ymd) { const n = parseInt(m[2], 10) || 0; if(n > max) max = n; }
+  });
+  return 'P_' + ymd + '_' + String(max + 1).padStart(4, '0');
+}
+// 락앤락 모드에서 코드칸이 비어 있을 때만 자동 채번 (직원이 넣은 코드는 덮어쓰지 않음, 수정 중인 건 제외)
+function autoFillLnlCode() {
+  if(dispatchMode !== 'locknlock') return;
+  const input = document.getElementById('dispatchCode');
+  if(!input || input.value.trim()) return;
+  if(selectedRecordId && dispatchLog.some(r => r.id === selectedRecordId)) return;
+  const ymd = _lnlCodeYmd();
+  if(ymd < LNL_OWN_CODE_FROM.replace(/-/g, '')) return;   // 그 전 배송분은 WMS 코드 사용
+  input.value = generateLnlCode();
+  if(typeof checkCodeDuplicate === 'function') checkCodeDuplicate();
+  if(typeof onCoreFieldChange === 'function') onCoreFieldChange();
 }
 
 // 상차센터가 HJ로지스/동부센터이고 코드칸이 비어있을 때만 자동 채번
@@ -21211,6 +21243,16 @@ async function saveDispatch(closeAfter) {
       }
     }
     let code = document.getElementById('dispatchCode').value.trim();
+    // 🧾 락앤락 자체 번호: 새 건인데 같은 번호가 이미 있으면(다른 PC가 먼저 사용) 다음 번호로 바꿈 — 남의 배차를 덮어쓰지 않게
+    if(dispatchMode === 'locknlock' && _LNL_OWN_CODE_RE.test(code) && !(selectedRecordId && dispatchLog.some(r => r.id === selectedRecordId))) {
+      const _cu = code.toUpperCase();
+      if(dispatchLog.some(r => String((r && r.code) || '').toUpperCase().replace(/-\d+$/, '') === _cu)) {
+        const _nc = generateLnlCode();
+        showToast('ℹ 배차번호 ' + code + ' 는 이미 사용 중 → ' + _nc + ' 로 저장합니다', 5000);
+        code = _nc;
+        document.getElementById('dispatchCode').value = _nc;
+      }
+    }
   
   // ─── 합짐 모드 감지 ───
   const _hapjimCodes = code.includes(',') ? code.split(',').map(c => c.trim()).filter(Boolean) : null;
