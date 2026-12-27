@@ -10529,6 +10529,130 @@ function _lnlVehicleFromOrder(vehTxt, plt) {
   return '';
 }
 
+// 락앤락 새 오더 양식 한 줄 읽기 (WMS 종료 이후, 배차코드 없음)
+// 구조: 배송일자 | PLT(KPP-2·P-3) | 차량(1t·2.5t) | 구분(대리점·특판·코스트코…) | 배송처명 | 비고 | BOX | 납품문서 | CBM | 배차정보
+// 반환: 읽은 값 객체 / 이 양식이 아니면 null
+function _lnlParseNewOrderParts(parts) {
+  if(!Array.isArray(parts) || parts.length >= 15) return null;
+  if(parts.some(p => /^P[_\d]/i.test(p || '') || /^[EA]?CLP[_\-]?\d/i.test(p || ''))) return null;   // WMS 코드·주류 코드가 있으면 다른 양식
+  const isDate = v => /^\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(String(v || ''));
+  let i = -1;
+  // 기준점 ①: 배송일자 바로 뒤가 PLT 칸(KPP-2, P-3) — 맨 앞 빈 칸이 딸려 와도 맞게 읽힘
+  for(let k = 0; k + 4 < parts.length; k++) {
+    if(isDate(parts[k]) && /^(KPP|PP|P)\s*-\s*\d{1,2}$/i.test(String(parts[k + 1] || '').trim()) && parts[k + 4]) { i = k; break; }
+  }
+  // 기준점 ②: '구분' 칸(대리점·특판) — PLT 칸이 숫자만 있는 옛 견본 대응
+  if(i < 0) {
+    const gi = parts.findIndex(p => p === '대리점' || p === '특판' || p === '코스트코');
+    if(gi >= 3 && isDate(parts[gi - 3]) && parts[gi + 1]) i = gi - 3;
+  }
+  if(i < 0) return null;
+  const pltTxt = String(parts[i + 1] || '').trim(), vehTxt = String(parts[i + 2] || '').trim();
+  const pm = pltTxt.match(/(\d{1,2})\s*$/);
+  const plt = pm ? parseInt(pm[1], 10) : 0;
+  const bxN = Math.round(parseFloat(String(parts[i + 6] || '').replace(/,/g, '')));
+  return {
+    date: sanitizeDate(String(parts[i]).split(' ')[0]) || '',
+    pltTxt, plt, vehTxt,
+    vehicle: _lnlVehicleFromOrder(vehTxt, plt),
+    gubun: String(parts[i + 3] || '').trim(),
+    clientName: String(parts[i + 4] || '').trim(),
+    // 새 양식은 '이름(010-…)' 꼴이 많음 → 괄호를 풀어 이름·전화로 읽히게 함 / 칸 안 줄바꿈은 띄어쓰기로
+    memo: String(parts[i + 5] || '').replace(/\s*\n\s*/g, ' ').replace(/\(\s*(0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4})\s*\)/g, ' $1').trim(),
+    boxes: bxN > 0 ? bxN : 0,
+    docNo: String(parts[i + 7] || '').trim()
+  };
+}
+
+// 엑셀에서 복사한 글을 줄·칸으로 나눔 — 칸 안에 줄바꿈이 있으면 엑셀이 "…"로 감싸 주므로 그 안의 줄바꿈은 칸 내용으로 봄
+// 따옴표 짝이 안 맞으면 null (그때는 예전처럼 줄 단위로 나눔)
+function _splitTsvQuoted(raw) {
+  const rows = []; let row = [''], q = false;
+  const s = String(raw || '');
+  for(let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if(q) {
+      if(ch === '"') { if(s[i + 1] === '"') { row[row.length - 1] += '"'; i++; } else q = false; }
+      else row[row.length - 1] += ch;
+    } else if(ch === '"' && row[row.length - 1] === '') q = true;
+    else if(ch === '\t') row.push('');
+    else if(ch === '\n') { rows.push(row); row = ['']; }
+    else if(ch !== '\r') row[row.length - 1] += ch;
+  }
+  if(q) return null;
+  rows.push(row);
+  return rows;
+}
+
+// 🧾 일괄 입력: 락앤락 새 오더 양식이면 줄마다 읽어 일괄 등록용 오더 목록을 만듦 (아니면 null → 기존 방식)
+// - 12/26 배송분부터 자체 배차번호 P_YYYYMMDD_NNNN 자동 부여 (배송일별 다음 번호, 붙여넣은 건끼리도 이어서)
+// - 같은 납품문서·배송일이 이미 등록돼 있으면 '이미 등록'으로 표시하고 저장에서 뺌 (같은 엑셀을 두 번 붙여넣어도 두 번 안 들어감)
+function _lnlParseBulkNewOrders(raw, today) {
+  const rows = _splitTsvQuoted(raw) || String(raw || '').split('\n').map(l => l.split('\t'));
+  const data = rows.map(r => r.map(c => String(c == null ? '' : c).trim()))
+    .filter(r => r.some(c => c) && !r.some(c => c === '배송일자' || c === '납품문서'));   // 빈 줄·제목 줄 제외
+  if(data.length === 0) return null;
+  const parsed = data.map(r => _lnlParseNewOrderParts(r));
+  const hit = parsed.filter(Boolean).length;
+  if(hit === 0 || hit < data.length * 0.5) return null;
+  const used = {};   // ymd → 이번에 붙인 번호
+  const docSeen = new Set();
+  const out = [];
+  parsed.forEach((p, idx) => {
+    if(!p || !p.clientName) return;
+    const order = {
+      _line: idx + 1, _lnlNew: true,
+      code: '', clientName: p.clientName, vehicle: p.vehicle || '', pallet: p.plt ? String(p.plt) : '',
+      delivery: '', deliveryAddr: '', deliveryContact: '', deliveryPhone: '',
+      baseRate: 0, total: 0, memo: '', boxes: p.boxes || 0, docNo: p.docNo || '',
+      date: today, deliveryDate: p.date || today,
+      arrivalTime: '', _dateWarn: p.date ? getDateWarning(p.date, today) : '', _dateSource: p.date ? 'col_date' : 'default'
+    };
+    if(p.memo) _bulkExtractMemo(order, p.memo, today);
+    // 새 양식 비고는 '28일 오전 11시'처럼 '시'가 든 시간 칸이 주소보다 앞에 와서 주소로 잘못 잡히는 일이 많음
+    // → 실제 주소처럼 생긴 칸('○○시 ' '○○군 ' '○○구 ' 뒤에 글이 이어짐)을 다시 찾아 주소·권역을 바로잡음
+    if(p.memo) {
+      const _isAddr = v => /[가-힣]{1,4}(시|군|구)\s+\S/.test(v) && !/^\d{1,2}일|^(오전|오후)/.test(v);
+      const _cands = p.memo.split(/[\/,]|:\s/).map(v => v.replace(/^\s*\[[^\]]*\]\s*/, '').trim()).filter(v => v.length > 6);
+      const _addr = _cands.find(v => _isAddr(v) && extractRegionFromAddress(v)) || _cands.find(_isAddr);
+      if(_addr && order.deliveryAddr !== _addr) {
+        const _old = order.deliveryAddr;
+        order.deliveryAddr = _addr;
+        order.delivery = extractRegionFromAddress(_addr) || order.delivery;
+        if(_old && !order.arrivalTime && /(오전|오후)\s*\d|\d{1,2}\s*시/.test(_old)) order.arrivalTime = _old;
+      }
+    }
+    if(order.delivery && order.vehicle && RATES[order.delivery] && RATES[order.delivery][order.vehicle]) {
+      order.baseRate = RATES[order.delivery][order.vehicle];
+      order.total = order.baseRate;
+    }
+    // 이미 등록된 건(같은 납품문서 + 같은 배송일) → 저장 제외
+    if(order.docNo) {
+      const dk = order.docNo + '|' + order.deliveryDate;
+      const ex = dispatchLog.find(r => r && String(r.docNo || '').trim() === order.docNo && sanitizeDate(r.deliveryDate || r.date) === order.deliveryDate);
+      if(ex) order._dupOf = ex.code || '기존 건';
+      else if(docSeen.has(dk)) order._dupOf = '위 줄과 같음';
+      docSeen.add(dk);
+    }
+    // 자체 배차번호 (12/26 배송분부터)
+    const ymd = order.deliveryDate.replace(/-/g, '');
+    if(!order._dupOf && /^\d{8}$/.test(ymd) && ymd >= LNL_OWN_CODE_FROM.replace(/-/g, '')) {
+      if(used[ymd] === undefined) {
+        let max = 0;
+        dispatchLog.forEach(r => {
+          const m = String((r && r.code) || '').replace(/-\d+$/, '').match(_LNL_OWN_CODE_RE);
+          if(m && m[1] === ymd) { const n = parseInt(m[2], 10) || 0; if(n > max) max = n; }
+        });
+        used[ymd] = max;
+      }
+      used[ymd]++;
+      order.code = 'P_' + ymd + '_' + String(used[ymd]).padStart(4, '0');
+    }
+    out.push(order);
+  });
+  return out.length ? out : null;
+}
+
 function parseExcelRow(raw) {
   // 탭 또는 | 구분
   let parts;
@@ -10552,26 +10676,18 @@ function parseExcelRow(raw) {
   // 구조: 배송일자 | PLT | 차량 | 구분(대리점·특판) | 배송처명 | 비고 | BOX | 납품문서 | 배차정보
   // '구분' 칸을 기준점으로 앞뒤 칸을 읽는다 (맨 앞 빈 칸이 딸려 와도 맞게 읽힘)
   // ============================================
-  const _gi = parts.findIndex(p => p === '대리점' || p === '특판');
-  if(_gi >= 3 && parts.length < 15 && /^\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(parts[_gi - 3]) && parts[_gi + 1]
-     && !parts.some(p => /^P[_\d]/i.test(p) || /^[EA]?CLP[_\-]?\d/i.test(p))) {
+  const _nr = _lnlParseNewOrderParts(parts);
+  if(_nr) {
     parsedOrder._lnlNewOrder = true;
     parsedOrder.shipper = '락앤락'; parsedOrder._shipperMode = 'locknlock';
-    const _d = sanitizeDate(parts[_gi - 3].split(' ')[0]);
-    if(_d) parsedOrder.date = _d;
-    const _pltTxt = parts[_gi - 2] || '', _vehTxt = parts[_gi - 1] || '';
-    const _pn = (_pltTxt.match(/(\d{1,2})\s*$/) || [])[1];
-    if(_pn) parsedOrder.plt = String(parseInt(_pn, 10));
-    const _veh = _lnlVehicleFromOrder(_vehTxt, _pn ? parseInt(_pn, 10) : 0);
-    if(_veh) parsedOrder.vehicle = _veh;
-    parsedOrder.clientName = parts[_gi + 1];
-    const _bx = parseInt(String(parts[_gi + 3] || '').replace(/,/g, ''), 10);
-    if(_bx > 0) parsedOrder.boxes = _bx;
-    const _doc = String(parts[_gi + 4] || '').trim();
-    if(_doc) parsedOrder.docNo = _doc;
-    // 새 양식은 '이름(010-…)' 꼴이 많음 → 괄호를 풀어 이름·전화로 읽히게 함
-    if(parts[_gi + 2]) parseMemoField(parts[_gi + 2].replace(/\(\s*(0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4})\s*\)/g, ' $1'));
-    parsedOrder._detectLog = '락앤락 새 양식: 구분=[' + _gi + '] PLT=' + (_pltTxt || '-') + ' 차량=' + (_vehTxt || '-') + ' → ' + (_veh || '직접 선택');
+    if(_nr.date) parsedOrder.date = _nr.date;
+    if(_nr.plt) parsedOrder.plt = String(_nr.plt);
+    if(_nr.vehicle) parsedOrder.vehicle = _nr.vehicle;
+    parsedOrder.clientName = _nr.clientName;
+    if(_nr.boxes > 0) parsedOrder.boxes = _nr.boxes;
+    if(_nr.docNo) parsedOrder.docNo = _nr.docNo;
+    if(_nr.memo) parseMemoField(_nr.memo);
+    parsedOrder._detectLog = '락앤락 새 양식: PLT=' + (_nr.pltTxt || '-') + ' 차량=' + (_nr.vehTxt || '-') + ' → ' + (_nr.vehicle || '직접 선택');
     return;
   }
 
@@ -11288,8 +11404,12 @@ function parseBulkOrders() {
   const today = getTodayStr();
   const tomorrow = (function(){ const d=new Date(); d.setDate(d.getDate()+1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
 
+  // 🧾 락앤락 새 오더 양식(배송일자|PLT|차량|구분|배송처명|비고|BOX|납품문서) → 자체 배차번호 자동 부여
+  const _lnlBulk = _lnlParseBulkNewOrders(raw, today);
+  if(_lnlBulk) bulkParsedOrders = _lnlBulk;
+
   // ── 헤더 감지: 제목 줄이 있으면 열 순서와 무관하게 매핑 ──
-  const _hdr = _detectBulkHeader(lines);
+  const _hdr = _lnlBulk ? null : _detectBulkHeader(lines);
   if(_hdr) {
     const map = _hdr.map;
     _hdr.dataLines.forEach((line, idx) => {
@@ -11343,7 +11463,7 @@ function parseBulkOrders() {
       }
       bulkParsedOrders.push(order);
     });
-  } else {
+  } else if(!_lnlBulk) {
   lines.forEach((line, idx) => {
     const parts = line.split('\t').map(p => p.trim());
     if(parts.filter(p => p).length < 2) return; // 빈 행 무시
@@ -11550,7 +11670,7 @@ function parseBulkOrders() {
   const body = document.getElementById('bulkPreviewBody');
   body.innerHTML = bulkParsedOrders.map((o, i) => {
     const today = getTodayStr();
-    const hasCode = o.code ? '' : 'background:#fef3c7;';
+    const hasCode = o._dupOf ? "background:#fee2e2;opacity:.75;" : (o.code ? "" : "background:#fef3c7;");
     // 배송일 표시 및 경고 색상
     const dateDisplay = o.deliveryDate ? o.deliveryDate.substring(5) : '-'; // MM-DD
     let dateCellStyle = 'padding:4px;font-weight:600;';
@@ -11576,10 +11696,10 @@ function parseBulkOrders() {
     }
     return `<tr style="${hasCode}">
       <td style="padding:4px;text-align:center">${i+1}</td>
-      <td style="padding:4px;font-weight:700;color:var(--primary)">${o.code || '<span style=color:#d97706>⏳미정</span>'}</td>
+      <td style="padding:4px;font-weight:700;color:var(--primary)">${o._dupOf ? '<span style="color:#dc2626" title="같은 납품문서·배송일이 이미 등록돼 있어 저장하지 않습니다">⛔이미 등록 (' + o._dupOf + ')</span>' : (o.code || '<span style=color:#d97706>⏳미정</span>')}</td>
       <td style="padding:4px">${o.clientName || '-'}</td>
       <td style="${dateCellStyle}">${dateDisplay}${dateBadge}</td>
-      <td style="padding:4px">${o.vehicle || '-'}</td>
+      <td style="padding:4px">${o.vehicle || (o._lnlNew ? '<span style="color:#dc2626">⚠직접 선택</span>' : '-')}</td>
       <td style="padding:4px;text-align:center">${o.pallet || '-'}</td>
       <td style="padding:4px;text-align:right;color:var(--accent);font-weight:600">${o.baseRate ? o.baseRate.toLocaleString() : '-'}</td>
       <td style="padding:4px;color:${o.delivery ? 'var(--success)' : 'var(--danger)'};font-weight:600">${o.delivery || '⚠미감지'}</td>
@@ -11624,6 +11744,11 @@ async function saveBulkOrders() {
     if(pastCount > 0) confirmMsg += `\n  - 과거 날짜 ${pastCount}건 포함 (비고 날짜 오입력 의심)`;
     if(futureCount > 0) confirmMsg += `\n  - 30일 이상 미래 ${futureCount}건 포함`;
   }
+  // 🧾 락앤락 새 양식: 이미 등록된 건·차량 미정 건 안내
+  const _dupN = bulkParsedOrders.filter(o => o._dupOf).length;
+  const _noVehN = bulkParsedOrders.filter(o => o._lnlNew && !o._dupOf && !o.vehicle).length;
+  if(_dupN > 0) confirmMsg += `\n\n⛔ 이미 등록된 ${_dupN}건은 저장하지 않습니다 (같은 납품문서·배송일)`;
+  if(_noVehN > 0) confirmMsg += `\n\n⚠ 차량 미정 ${_noVehN}건 — 저장 후 해당 건을 열어 차량을 선택해야 단가가 들어갑니다`;
   confirmMsg += '\n\n저장하시겠습니까?';
   
   if(!confirm(confirmMsg)) return;
@@ -11639,7 +11764,19 @@ async function saveBulkOrders() {
     const _tempPrefix = dispatchMode === 'liquor'
       ? (_lqCenterVal() === 'db' ? 'HJD' : (_lqCenterVal() === 'hj' || _lqCenterVal() === 'etc') ? 'HJ' : _lqCenterVal() === 'yj' ? 'ECLP' : 'ACLP')
       : dispatchMode === 'general' ? 'GN' : 'P';
-    let code = o.code || ('TEMP_' + _tempPrefix + '_' + today.replace(/-/g,'') + '_' + String(Date.now()).slice(-4) + '_' + i);
+    if(o._dupOf) { skipped++; skippedCodes.push((o.clientName || '') + '(이미 등록)'); continue; }
+    let code = o.code || ('TEMP_' + (o._lnlNew ? 'P' : _tempPrefix) + '_' + today.replace(/-/g,'') + '_' + String(Date.now()).slice(-4) + '_' + i);
+    // 🧾 락앤락 자체 번호: 분석 뒤에 다른 건이 그 번호를 썼으면(이 PC·다른 PC) 다음 번호로 — 남의 배차를 덮어쓰지 않게
+    if(o._lnlNew && _LNL_OWN_CODE_RE.test(code)) {
+      for(let _try = 0; _try < 30; _try++) {
+        const _cu = code.toUpperCase();
+        const _localUsed = dispatchLog.some(r => String((r && r.code) || '').toUpperCase().replace(/-\d+$/, '') === _cu);
+        const _sheetUsed = _localUsed ? true : (await _lnlCodeUsedOnSheet(code)) === true;
+        if(!_localUsed && !_sheetUsed) break;
+        const _m = code.match(_LNL_OWN_CODE_RE);
+        code = 'P_' + _m[1] + '_' + String((parseInt(_m[2], 10) || 0) + 1).padStart(4, '0');
+      }
+    }
     
     // 중복 체크 (같은 코드 + 같은 배송일)
     const isDup = dispatchLog.some(r => r.code === code && sanitizeDate(r.deliveryDate||r.date) === orderDeliveryDate);
@@ -11651,8 +11788,8 @@ async function saveBulkOrders() {
       clientName: o.clientName || '',
       date: today,
       deliveryDate: orderDeliveryDate,
-      type: dispatchMode === 'liquor' ? '주류' : '편도',
-      pickup: document.getElementById('pickupAddr').value || '이천시 부발읍 고백리 241 (KCTC풀필먼트3센터 1층)',
+      type: (dispatchMode === 'liquor' && !o._lnlNew) ? '주류' : '편도',
+      pickup: (o._lnlNew && dispatchMode !== 'locknlock') ? '이천시 부발읍 고백리 241 (KCTC풀필먼트3센터 1층)' : (document.getElementById('pickupAddr').value || '이천시 부발읍 고백리 241 (KCTC풀필먼트3센터 1층)'),
       delivery: o.delivery || '',
       deliveryAddr: o.deliveryAddr || '',
       deliveryContact: o.deliveryContact || '',
@@ -11673,6 +11810,7 @@ async function saveBulkOrders() {
       customRate: false,
       createdBy: userName
     };
+    if(o._lnlNew) { record.docNo = o.docNo || ''; record.etcFee = 0; }
     
     dispatchLog.unshift(record);
     saved++;
