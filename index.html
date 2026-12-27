@@ -15035,6 +15035,8 @@ function lnlSyncToSettlement(records) {
     const code = String(r.code || '').trim();
     const dateStr = sanitizeDate(_lnlDateOf(r) || '');
     if(!code || !dateStr) return;
+    // 12/25 이전(WMS 시절) 배송분은 WMS 엑셀 업로드로 만든 정산 줄이 정본 → 확정해도 기사 정산을 건드리지 않음
+    if(dateStr < LNL_OWN_CODE_FROM) return;
     const sales = _lnlIsFollower(r) ? 0 : _lnlNum(r.total);
     const pay = _lnlNum(r.driverPay);
     const idx = settlementData.findIndex(d => String(d.dispCode || '') === code && sanitizeDate(d.date || '') === dateStr);
