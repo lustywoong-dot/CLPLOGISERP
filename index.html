@@ -14830,7 +14830,20 @@ function saveReceiptCheckLocal(opts) {
         if(mergedAdds > 0) console.log('[멀티창 보호] 인수증 다른 창 추가분 ' + mergedAdds + '건 머지');
       }
     }
-    localStorage.setItem('clp_receipt_check_data', JSON.stringify(receiptCheckData));
+    const _rcJson = JSON.stringify(receiptCheckData);
+    try {
+      localStorage.setItem('clp_receipt_check_data', _rcJson);
+    } catch(qe) {
+      // 인수증 체크는 localStorage가 본 저장소 → 용량이 꽉 차면 '배차 빠른로딩 캐시'(IDB에 전체 보관된 사본)를 30일치로 줄여 자리를 만든 뒤 다시 저장
+      if(!(qe && (qe.name === 'QuotaExceededError' || /quota/i.test(qe.message)))) throw qe;
+      try {
+        const d = new Date(); d.setDate(d.getDate() - 30);
+        const cut30 = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        localStorage.setItem('dispatchHistory', JSON.stringify(dispatchLog.filter(r => r && (r.deliveryDate || r.date || '') >= cut30)));
+      } catch(e2) {}
+      localStorage.setItem('clp_receipt_check_data', _rcJson);   // 그래도 실패하면 아래 catch에서 안내
+      console.log('[용량] 배차 캐시를 30일치로 줄이고 인수증 체크 저장 성공');
+    }
   } catch(e) {
     if(e && (e.name === 'QuotaExceededError' || /quota/i.test(e.message))) {
       console.warn('인수증 체크 저장 실패 (quota):', e.message);
