@@ -5328,8 +5328,8 @@ async function loadDispatchHistory() {
 const ROLE_LABELS = { admin: '관리자', dispatcher: '배차 담당', settlement: '정산 담당', viewer: '조회' };
 const ROLE_TABS = {
   admin: ['dispatch','history','rate','clpFixed','rateRef','drivers','settlement','fixedReport','receipt','lnlSettle','stats','attendance','clientLog','settings'],   // clientLog(원청 대응 기록)는 관리자 전용
-  dispatcher: ['dispatch','history','rate','clpFixed','rateRef','drivers','fixedReport','receipt','lnlSettle'],
-  settlement: ['settlement','clpFixed','fixedReport','receipt','lnlSettle'],
+  dispatcher: ['dispatch','history','rate','clpFixed','rateRef','drivers','receipt','lnlSettle'],   // fixedReport(고정기사 실적)는 관리자 전용 (2026-12-27 보스)
+  settlement: ['settlement','clpFixed','receipt','lnlSettle'],
   viewer: ['history','rate','clpFixed','rateRef','receipt']
 };
 
