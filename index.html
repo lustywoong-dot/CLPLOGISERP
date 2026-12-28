@@ -15671,33 +15671,53 @@ async function exportLnlSettle() {
   ws.mergeCells('A' + _noteRow + ':' + lastCol + _noteRow);
   const _nc = ws.getCell('A' + _noteRow);
   _nc.value = '※ 계약단가: ㈜씨엘피–락앤락 계약 단가표(권역·톤)의 금액입니다. 기본료는 계약단가와 같아야 하며, 다른 건은 노란 칸으로 표시합니다. '
-    + "'실비'는 단가표에 없는 권역·차종으로 실비 청구한 건입니다. 적용 단가 근거는 두 번째 시트 [계약 단가 근거]를 참고해 주세요.";
+    + "'실비'는 단가표에 없는 권역·차종으로 실비 청구한 건입니다. 계약단가 칸은 두 번째 시트 [요율](계약 단가표 전체)에서 권역·톤으로 찾아오는 수식이며, 이번에 쓰인 단가는 [요율] 시트에 노란색으로 표시했습니다.";
   _nc.font = { name: '맑은 고딕', size: 9, color: GRAY };
   _nc.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
   ws.getRow(_noteRow).height = 30;
-  // 두 번째 시트: 이 날 쓰인 권역×톤 계약 단가 (근거표)
-  const ws2 = wb.addWorksheet('계약 단가 근거');
-  ws2.columns = [16, 10, 14, 10, 40].map(w => ({ width: w }));
-  ws2.views = [{ showGridLines: false }];
-  ws2.mergeCells('A1:E1');
-  ws2.getCell('A1').value = '계약 단가 근거 — ' + date + ' 운행분';
+  // 두 번째 시트 [요율]: 계약 단가표 전체 (권역 × 톤) — 다른 대리점 정산서처럼 요율 시트를 두고
+  //   계약단가 칸은 이 시트를 찾아오는 엑셀 수식(INDEX/MATCH) → 원청이 칸을 눌러 근거를 직접 확인 (2026-12-28 보스 참고자료)
+  //   이번 정산서에 쓰인 칸은 노란색으로 칠해 찾기 쉽게
+  const ws2 = wb.addWorksheet('요율');
+  const _vehOrder = ['다마스', '라보', '1톤', '2.5톤', '3.5톤', '5톤', '5톤축', '11톤'];
+  const _regs = Object.keys(RATES);
+  _regs.forEach(rg => Object.keys(RATES[rg] || {}).forEach(v => { if(!_vehOrder.includes(v)) _vehOrder.push(v); }));
+  const _RC = _vehOrder.length + 1;
+  const _rLast = String.fromCharCode(64 + _RC);
+  const R_HEAD = 3, R_FIRST = 4, R_END = R_FIRST + _regs.length - 1;
+  ws2.columns = [{ width: 16 }].concat(_vehOrder.map(() => ({ width: 11 })));
+  ws2.views = [{ state: 'frozen', xSplit: 1, ySplit: R_HEAD, showGridLines: false }];
+  ws2.mergeCells('A1:' + _rLast + '1');
+  ws2.getCell('A1').value = '락앤락 계약 운송 요율 (㈜씨엘피) — 기본료 기준표';
   ws2.getCell('A1').font = { name: '맑은 고딕', size: 14, bold: true, color: { argb: 'FF0F2A47' } };
-  ws2.getRow(1).height = 28;
-  const _h2 = ['권역', '톤', '계약단가', '건수', '비고'];
-  _h2.forEach((h, i) => { const c = ws2.getCell(3, i + 1); c.value = h; c.fill = BLUE_BG; c.border = THIN_B; c.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; });
-  const _agg = new Map();
-  _lnlRowsOf(date).filter(_lnlIsConfirmed).filter(r => !_lnlIsFollower(r)).forEach(r => {
-    const k = (r.delivery || '-') + '|' + (r.vehicle || '-');
-    const cr = _lnlContractRate(r), base = _lnlFees(r).base;
-    const a = _agg.get(k) || { area: r.delivery || '-', veh: r.vehicle || '-', cr, n: 0, diff: 0 };
-    a.n++; if(cr > 0 && base !== cr) a.diff++;
-    _agg.set(k, a);
+  ws2.getRow(1).height = 26;
+  ws2.mergeCells('A2:' + _rLast + '2');
+  ws2.getCell('A2').value = '노란 칸 = ' + date + ' 정산서에 쓰인 단가 · 단위: 원';
+  ws2.getCell('A2').font = { name: '맑은 고딕', size: 9, color: GRAY };
+  ['권역'].concat(_vehOrder).forEach((h, i) => { const c = ws2.getCell(R_HEAD, i + 1); c.value = h; c.fill = BLUE_BG; c.border = THIN_B; c.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; });
+  const _used = new Set();
+  _lnlRowsOf(date).filter(_lnlIsConfirmed).filter(r => !_lnlIsFollower(r)).forEach(r => { if(_lnlContractRate(r) > 0) _used.add(r.delivery + '|' + r.vehicle); });
+  const YEL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF08A' } };
+  _regs.forEach((rg, ri) => {
+    const rn = R_FIRST + ri;
+    const c0 = ws2.getCell(rn, 1); c0.value = rg; c0.border = THIN_B; c0.font = { name: '맑은 고딕', size: 10, bold: true }; c0.alignment = { horizontal: 'center', vertical: 'middle' };
+    _vehOrder.forEach((v, vi) => {
+      const c = ws2.getCell(rn, vi + 2);
+      const val = parseInt((RATES[rg] || {})[v]) || 0;
+      c.value = val || null; c.border = THIN_B; c.numFmt = '#,##0';
+      c.font = { name: '맑은 고딕', size: 10 }; c.alignment = { horizontal: 'right', vertical: 'middle' };
+      if(_used.has(rg + '|' + v)) { c.fill = YEL; c.font = { name: '맑은 고딕', size: 10, bold: true }; c0.fill = YEL; }
+    });
   });
-  [..._agg.values()].sort((a, b) => String(a.area).localeCompare(String(b.area), 'ko') || String(a.veh).localeCompare(String(b.veh), 'ko', { numeric: true })).forEach((a, i) => {
-    const vals = [a.area, a.veh, a.cr || '실비', a.n, a.cr ? (a.diff ? '기본료가 계약단가와 다른 건 ' + a.diff + '건' : '') : '단가표에 없는 권역·차종 (실비 청구)'];
-    vals.forEach((v, ci) => { const c = ws2.getCell(4 + i, ci + 1); c.value = v; c.border = THIN_B; c.font = { name: '맑은 고딕', size: 10 }; c.alignment = { horizontal: ci === 4 ? 'left' : (ci === 2 && typeof v === 'number' ? 'right' : 'center'), vertical: 'middle' }; if(ci === 2 && typeof v === 'number') c.numFmt = '#,##0'; });
+  ws2.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: R_HEAD + ':' + R_HEAD };
+  // 정산 시트 계약단가 칸 → 요율 시트를 찾는 수식 (값은 미리 계산해 넣어 둠 — 수식 계산 안 하는 뷰어에서도 보이게)
+  //   권역=I열, 톤=E열. 단가표에 없거나 빈 칸이면 '실비'
+  rows.forEach((r, ri) => {
+    const rowNo = HEAD_ROW + 1 + ri;
+    if(r[RATE_COL - 1] === '-') return;
+    const look = `INDEX(요율!$B$${R_FIRST}:$${_rLast}$${R_END},MATCH(I${rowNo},요율!$A$${R_FIRST}:$A$${R_END},0),MATCH(E${rowNo},요율!$B$${R_HEAD}:$${_rLast}$${R_HEAD},0))`;
+    ws.getCell(rowNo, RATE_COL).value = { formula: `IFERROR(1/(1/${look}),"실비")`, result: r[RATE_COL - 1] };
   });
-  ws2.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   // 인쇄: A4 가로 한 장 폭에 맞춤, 머리글 행 반복
   ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
     margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 }, horizontalCentered: true, printTitlesRow: HEAD_ROW + ':' + HEAD_ROW };
