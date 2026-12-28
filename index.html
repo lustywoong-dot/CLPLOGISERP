@@ -15274,6 +15274,19 @@ function _lnlNoteOf(r) {
   if(n) return n;
   return String(r.memo == null ? '' : r.memo).replace(/^\s*\[[^\]]*호차[^\]]*\]\s*(\/\s*)?/, '').replace(/\s*\n\s*/g, ' ').trim();
 }
+// 🚚 실제 운행 기사: 기사 정산 줄(같은 번호·배송일)에 적힌 기사가 기준, 없으면 배차 기사
+//   합짐 건은 배차에 분할용 기사를 넣고 기사 정산에서 실제 기사로 고침 → 정산서·제출 엑셀도 실제 기사로 (2026-12-28 보스)
+function _lnlDriverOf(r) {
+  const disp = { name: String(r && r.driverName || ''), phone: String(r && r.driverPhone || ''), vehicle: String(r && r.vehicleNo || ''), fromStl: false, changed: false };
+  if(!r || typeof settlementData === 'undefined' || !Array.isArray(settlementData)) return disp;
+  const code = String(r.code || '').trim(), date = _lnlDateOf(r);
+  const d = settlementData.find(x => x && String(x.dispCode || '').trim() === code && sanitizeDate(x.date || '') === date);
+  if(!d || !String(d.name || '').trim()) return disp;
+  const out = { name: String(d.name || ''), phone: String(d.phone || ''), vehicle: String(d.vehicle || ''), fromStl: true };
+  out.changed = _lnlStlNorm(out.name) !== _lnlStlNorm(disp.name);
+  out.dispName = disp.name;
+  return out;
+}
 function _lnlEsc(v) {
   return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
@@ -15347,6 +15360,7 @@ function renderLnlSettle() {
     if(!follower) { vehicles++; Object.keys(tot).forEach(k => tot[k] += f[k]); }
     const stBtn = `<button class="btn btn-sm" onclick="lnlSettleConfirm('${_lnlEsc(r.id)}', ${conf ? 'false' : 'true'})" title="${conf ? '눌러서 확정을 풉니다' : '금액 입력을 마쳤으면 눌러 확정합니다'}" style="padding:3px 8px;font-size:11px;${conf ? 'background:#059669;color:white' : 'background:#fff;color:#b45309;border:1px solid #f59e0b'}">${conf ? '✔ 확정' : '미확정'}</button>`;
     const _ci = _lnlContractInfo(r);
+    const _dv = _lnlDriverOf(r);
     const _cr = _ci.rate;
     const _crDiff = _cr > 0 && f.base !== _cr;
     const _mTag = _ci.kind === 'M' ? `<div style="font-size:10px;color:#7c3aed;font-weight:700" title="M짐(혼적) 단가 · ${_lnlEsc(_ci.area)}">M짐 ${_lnlEsc(_ci.size)}</div>` : '';
@@ -15359,7 +15373,7 @@ function renderLnlSettle() {
       ? `<td style="text-align:left;${_ntMemo ? 'color:#475569' : ''}"${_ntTip}>${_lnlEsc(_nt)}</td>`
       : `<td style="padding:2px"><input type="text" value="${_lnlEsc(_nt)}"${_ntTip} onchange="lnlSettleEdit('${_lnlEsc(r.id)}','note',this.value)" style="width:150px;padding:4px 6px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px;${_ntMemo ? 'color:#475569;background:#f8fafc' : ''}"></td>`;
     return `<tr style="${conf ? 'background:#f0fdf4' : ''}">
-      <td>${stBtn}</td><td>${_lnlEsc(_lnlDateOf(r))}</td><td>${_lnlEsc(r.code)}</td><td>${_lnlEsc(r.vehicleNo || '')}</td><td>${_lnlEsc(r.driverName || '')}</td><td>${_lnlEsc(r.driverPhone || '')}</td>
+      <td>${stBtn}</td><td>${_lnlEsc(_lnlDateOf(r))}</td><td>${_lnlEsc(r.code)}</td><td>${_lnlEsc(_dv.vehicle)}</td><td${_dv.changed ? ` title="배차에는 '${_lnlEsc(_dv.dispName)}'(분할용) — 기사 정산에 적힌 실제 운행 기사로 표시합니다"` : ''}>${_lnlEsc(_dv.name)}${_dv.changed ? '<div style="font-size:10px;color:#0369a1;font-weight:700">실제 운행 (배차: ' + _lnlEsc(_dv.dispName || '-') + ')</div>' : ''}</td><td>${_lnlEsc(_dv.phone)}</td>
       <td>${_lnlEsc(r.delivery || '')}</td><td style="text-align:left">${_lnlEsc(r.clientName || '')}</td><td>${_lnlStopCount(r)}</td>
       ${amt}${note}
     </tr>`;
@@ -15456,9 +15470,13 @@ function lnlSyncToSettlement(records) {
     } else {
       const d = settlementData[idx];
       const before = JSON.stringify(d);
-      d.vehicle = r.vehicleNo || d.vehicle || '';
-      d.name = r.driverName || d.name || '';
-      d.phone = r.driverPhone || d.phone || '';
+      // 🚚 기사·차량·연락처는 기사 정산이 기준 — 이미 적혀 있으면 덮지 않음 (2026-12-28 보스: 합짐 건은 배차엔 분할용 기사를 넣고
+      //    기사 정산에서 실제 운행 기사로 고침 → 다시 확정해도 배차 기사로 되돌아가면 안 됨). 빈칸일 때만 배차에서 채움
+      if(!String(d.name || '').trim()) {
+        d.name = r.driverName || '';
+        d.phone = r.driverPhone || d.phone || '';
+        d.vehicle = r.vehicleNo || d.vehicle || '';
+      }
       d.dest = r.clientName || d.dest || '';
       d.area = r.delivery || d.area || '';
       d.kctcAmount = sales;
@@ -15510,7 +15528,7 @@ function _lnlStlMove(moves, opts) {
       old.dispCode = nc; old.date = nd;
       if(r.clientName) old.dest = r.clientName;
       if(r.delivery) old.area = r.delivery;
-      if(r.driverName) { old.name = r.driverName; old.phone = r.driverPhone || old.phone || ''; old.vehicle = r.vehicleNo || old.vehicle || ''; }
+      if(r.driverName && !String(old.name || '').trim()) { old.name = r.driverName; old.phone = r.driverPhone || old.phone || ''; old.vehicle = r.vehicleNo || old.vehicle || ''; }   // 기사는 정산 줄 기준(빈칸만 채움)
       renamed++;
     }
     dropKeys.add(oldKey);
@@ -15597,7 +15615,8 @@ function _lnlExportRows(date) {
     const cr = ci.rate;
     // M짐(혼적 포함) 건은 톤 칸에 M 사이즈만 '1M', '2M'처럼 적음 — 권역 칸이 따로 있으니 (보스 2026-12-28)
     const veh = ci.kind === 'M' ? ci.size : (r.vehicle || '');
-    const row = [no, LNL_EXPORT_CENTER, _lnlDateOf(r), r.clientName || '', veh, r.vehicleNo || '', r.driverName || '', r.driverPhone || '', r.delivery || '',
+    const dv = _lnlDriverOf(r);   // 실제 운행 기사 (기사 정산 기준)
+    const row = [no, LNL_EXPORT_CENTER, _lnlDateOf(r), r.clientName || '', veh, dv.vehicle, dv.name, dv.phone, r.delivery || '',
       follower ? '-' : (cr || '실비'),
       follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum, _lnlNoteOf(r)];
     row._ci = ci; row._follower = follower;   // 엑셀 수식용 (배열 칸에는 안 들어감)
