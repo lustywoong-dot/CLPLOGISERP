@@ -15727,20 +15727,14 @@ async function exportLnlSettle() {
   });
   const pre = book.lookup(_key);
   const sLabel = (addr, text) => { const c = ws.getCell(addr); c.value = text; c.fill = BLUE_BG; c.border = THIN_B; c.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; return c; };
-  ws.mergeCells('A7:B7'); sLabel('A7', '🔎 단가 검색');
+  ws.mergeCells('A7:B7'); sLabel('A7', '단가 검색');
   ws.mergeCells('C7:D7');
   const keyCell = ws.getCell('C7');
   keyCell.value = _key || null;
   keyCell.fill = YEL; keyCell.border = { top: { style: 'medium', color: { argb: 'FFCA8A04' } }, bottom: { style: 'medium', color: { argb: 'FFCA8A04' } }, left: { style: 'medium', color: { argb: 'FFCA8A04' } }, right: { style: 'medium', color: { argb: 'FFCA8A04' } } };
   keyCell.font = { name: '맑은 고딕', size: 11, bold: true };
   keyCell.alignment = { horizontal: 'center', vertical: 'middle' };
-  keyCell.dataValidation = { type: 'list', allowBlank: true, formulae: ['목록!$A$1:$A$' + book.list.length], showErrorMessage: false,
-    showInputMessage: true, promptTitle: '권역 검색', prompt: '권역을 고르거나 직접 입력하세요 (예: 청주, 나주, 구미)' };
-  ws.mergeCells('E7:' + lastCol + '7');
-  const hint = ws.getCell('E7');
-  hint.value = '← 노란 칸에 권역을 고르거나 입력하면 계약 단가가 아래에 나옵니다. 전체 단가표는 [단가]·[M단가] 시트에 있습니다.';
-  hint.font = { name: '맑은 고딕', size: 9, color: GRAY };
-  hint.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  keyCell.dataValidation = { type: 'list', allowBlank: true, formulae: ['목록!$A$1:$A$' + book.list.length], showErrorMessage: false };
   ws.getRow(7).height = 24;
   // 8행 머리글 / 9행 단가: C~J 톤별, K~O M단가, P~Q M짐 지역
   ws.mergeCells('A8:B8'); sLabel('A8', '구분');
@@ -15773,8 +15767,8 @@ async function exportLnlSettle() {
   ws.mergeCells(8, mCol, 8, NC); const m8 = sLabel(_colL(mCol) + '8', 'M짐 지역'); m8.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5B21B6' } };
   ws.mergeCells(9, mCol, 9, NC);
   const m9 = ws.getCell(9, mCol);
-  m9.value = { formula: `IF(${K}="","",IFERROR(INDEX(M단가!$A$2:$A$${NM},MATCH("*/"&${K}&"/*",M단가!$H$2:$H$${NM},0))&" · "&INDEX(M단가!$B$2:$B$${NM},MATCH("*/"&${K}&"/*",M단가!$H$2:$H$${NM},0)),"- (M짐 지역 아님)"))`,
-    result: _key ? (pre.mName === '-' ? '- (M짐 지역 아님)' : pre.mName) : '' };
+  m9.value = { formula: `IF(${K}="","",IFERROR(INDEX(M단가!$A$2:$A$${NM},MATCH("*/"&${K}&"/*",M단가!$H$2:$H$${NM},0))&" · "&INDEX(M단가!$B$2:$B$${NM},MATCH("*/"&${K}&"/*",M단가!$H$2:$H$${NM},0)),"-"))`,
+    result: _key ? pre.mName : '' };
   m9.fill = SKY_BG; m9.border = THIN_B; m9.font = { name: '맑은 고딕', size: 10, color: { argb: 'FF5B21B6' } }; m9.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
   ws.getRow(8).height = 20; ws.getRow(9).height = 22; ws.getRow(10).height = 8;
 
@@ -15846,12 +15840,6 @@ async function exportLnlSettle() {
     });
   });
   ws2.autoFilter = { from: 'A1', to: _colL(TH.length) + NT };
-  const n2 = NT + 2;
-  ws2.mergeCells(n2, 1, n2, TH.length);
-  const t2 = ws2.getCell(n2, 1);
-  t2.value = '※ 락앤락 운송 요율표 — 운송사 ' + LNL_RATE_META.carrier + ' · 물류센터 ' + LNL_RATE_META.center + ' · 단위 원. 노란 칸은 ' + date + ' 정산서에 쓰인 단가입니다. 빈 칸은 해당 차종 단가 없음(실비).';
-  t2.font = { name: '맑은 고딕', size: 9, color: GRAY }; t2.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-  ws2.getRow(n2).height = 30;
   ws2.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
 
   // ── [M단가] 시트: 지방 M짐(혼적) 단가 = ERP M짐 단가(MJIM_RATES) ──
@@ -15876,12 +15864,6 @@ async function exportLnlSettle() {
     });
   });
   ws3.getColumn(8).hidden = true;
-  const n3 = NM + 2;
-  ws3.mergeCells(n3, 1, n3, 7);
-  const t3 = ws3.getCell(n3, 1);
-  t3.value = '※ 지방 M짐(혼적) 단가 · 단위 원. 노란 칸은 ' + date + ' 정산서에 쓰인 단가입니다. 단가 검색에서 \'광주\'는 경기 광주(톤 단가)이고, 전남 광주의 M단가는 \'광주광역시\'로 찾습니다.';
-  t3.font = { name: '맑은 고딕', size: 9, color: GRAY }; t3.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-  ws3.getRow(n3).height = 30;
   ws3.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
 
   // ── [목록] 시트(숨김): 단가 검색칸 고르기 목록 = 톤 단가 권역 + M짐 지역 이름 ──
