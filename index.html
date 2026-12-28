@@ -10641,6 +10641,8 @@ function _lnlParseNewOrderParts(parts) {
   return {
     date: sanitizeDate(String(parts[i]).split(' ')[0]) || '',
     pltTxt, plt, vehTxt,
+    // PLT 칸 'P-2' = 수작업(손으로 내림), 'KPP-2'·'PP-2' = 파렛트 진행 (2026-12-28 보스)
+    handWork: /^P\s*-/i.test(pltTxt),
     vehicle: _lnlVehicleFromOrder(vehTxt, plt),
     gubun: String(parts[i + 3] || '').trim(),
     clientName: String(parts[i + 4] || '').trim(),
@@ -10696,6 +10698,7 @@ function _lnlParseBulkNewOrders(raw, today) {
       arrivalTime: '', _dateWarn: p.date ? getDateWarning(p.date, today) : '', _dateSource: p.date ? 'col_date' : 'default'
     };
     if(p.memo) _bulkExtractMemo(order, p.memo, today);
+    if(p.handWork) { order._handWork = true; order.memo = '[수작업]' + (order.memo ? ' / ' + order.memo : ''); }   // PLT 'P-' = 수작업
     // 새 양식 비고는 '28일 오전 11시'처럼 '시'가 든 시간 칸이 주소보다 앞에 와서 주소로 잘못 잡히는 일이 많음
     // → 실제 주소처럼 생긴 칸('○○시 ' '○○군 ' '○○구 ' 뒤에 글이 이어짐)을 다시 찾아 주소·권역을 바로잡음
     if(p.memo) {
@@ -10768,7 +10771,8 @@ function parseExcelRow(raw) {
     if(_nr.boxes > 0) parsedOrder.boxes = _nr.boxes;
     if(_nr.docNo) parsedOrder.docNo = _nr.docNo;
     if(_nr.memo) parseMemoField(_nr.memo);
-    parsedOrder._detectLog = '락앤락 새 양식: PLT=' + (_nr.pltTxt || '-') + ' 차량=' + (_nr.vehTxt || '-') + ' → ' + (_nr.vehicle || '직접 선택');
+    if(_nr.handWork) parsedOrder._handWork = true;
+    parsedOrder._detectLog = '락앤락 새 양식: PLT=' + (_nr.pltTxt || '-') + (_nr.handWork ? '(수작업)' : '') + ' 차량=' + (_nr.vehTxt || '-') + ' → ' + (_nr.vehicle || '직접 선택');
     return;
   }
 
@@ -11302,6 +11306,7 @@ function applyOrder() {
   let memoItems = [];
   if(parsedOrder.arrivalTime) memoItems.push(parsedOrder.arrivalTime);
   if(parsedOrder.request) memoItems.push(parsedOrder.request);
+  if(parsedOrder._handWork) memoItems.unshift('[수작업]');   // 🧾 락앤락 PLT 칸 'P-' = 수작업 → 비고 맨 앞에 (기사 문자·작업비 입력 참고)
   if(memoItems.length > 0) document.getElementById('memo').value = memoItems.join(' / ');
   
   // 자동 계산 + 문자 생성
@@ -11786,7 +11791,7 @@ function parseBulkOrders() {
       <td style="padding:4px">${o.clientName || '-'}</td>
       <td style="${dateCellStyle}">${dateDisplay}${dateBadge}</td>
       <td style="padding:4px">${o.vehicle || (o._lnlNew ? '<span style="color:#dc2626">⚠직접 선택</span>' : '-')}</td>
-      <td style="padding:4px;text-align:center">${o.pallet || '-'}</td>
+      <td style="padding:4px;text-align:center">${o.pallet || '-'}${o._handWork ? ' <span style="background:#fef3c7;color:#b45309;border-radius:3px;padding:0 3px;font-size:10px;font-weight:700" title="PLT 칸이 P- → 수작업 (작업비 직접 입력)">수작업</span>' : ''}</td>
       <td style="padding:4px;text-align:right;color:var(--accent);font-weight:600">${o.baseRate ? o.baseRate.toLocaleString() : '-'}</td>
       <td style="padding:4px;color:${o.delivery ? 'var(--success)' : 'var(--danger)'};font-weight:600">${o.delivery || '⚠미감지'}</td>
       <td style="padding:4px">${o.deliveryContact || '-'}</td>
