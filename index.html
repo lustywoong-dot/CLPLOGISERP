@@ -15601,9 +15601,15 @@ function lnlSettleConfirmAll() {
 }
 
 // 제출용 엑셀 — 보스 확정 양식(2026-12-22): WMS 출력에서 필요한 16칸 + 비고. 내부 배차번호·기사 지급액·마진은 넣지 않음
-// 2026-12-28 원청 요청: 기본료 앞에 '계약단가'(단가표 금액, 없으면 '실비') — 기본료가 계약 단가대로인지 대조
-const LNL_WMS_HEADERS = ['순번','물류센터','일자','배송처명','톤','차량번호','기사명','연락처','권역','계약단가','기본료','경유료','회송료','작업비','대기료','기타료','비용합계','비고'];
+// 2026-12-28 원청(원종호 대리) 요청 변경: 줄마다 계약단가를 찍지 않고, 위쪽 고정 [단가 검색]칸에 권역을 넣으면
+//   [단가](톤별)·[M단가] 시트에서 찾아 보여 주는 방식 — 계약단가 칸은 뺌 (보스 확정)
+const LNL_WMS_HEADERS = ['순번','물류센터','일자','배송처명','톤','차량번호','기사명','연락처','권역','기본료','경유료','회송료','작업비','대기료','기타료','비용합계','비고'];
 const LNL_EXPORT_CENTER = 'KCTC 풀필먼트3센터';
+const LNL_SEARCH_TONS = ['라보', '1톤', '2.5톤', '3.5톤', '5톤', '5톤축', '11톤', '다마스'];   // 락앤락 요율표 순서
+// M짐 지역의 검색어 목록. '광주'는 경기 광주(톤 단가 권역)와 겹치므로 M짐 쪽은 '광주광역시'로 찾음
+function _lnlMjimTokens(m) {
+  return String(m && m.region || '').split('/').map(s => s.trim()).filter(Boolean).map(s => s === '광주' ? '광주광역시' : s);
+}
 function _lnlExportRows(date) {
   const out = [];
   let no = 0;
@@ -15612,17 +15618,39 @@ function _lnlExportRows(date) {
     const f = _lnlFees(r);
     no++;
     const ci = _lnlContractInfo(r);
-    const cr = ci.rate;
     // M짐(혼적 포함) 건은 톤 칸에 M 사이즈만 '1M', '2M'처럼 적음 — 권역 칸이 따로 있으니 (보스 2026-12-28)
     const veh = ci.kind === 'M' ? ci.size : (r.vehicle || '');
     const dv = _lnlDriverOf(r);   // 실제 운행 기사 (기사 정산 기준)
     const row = [no, LNL_EXPORT_CENTER, _lnlDateOf(r), r.clientName || '', veh, dv.vehicle, dv.name, dv.phone, r.delivery || '',
-      follower ? '-' : (cr || '실비'),
       follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum, _lnlNoteOf(r)];
-    row._ci = ci; row._follower = follower;   // 엑셀 수식용 (배열 칸에는 안 들어감)
+    row._ci = ci; row._follower = follower;   // 검색칸 첫 권역·단가 시트 표시용 (배열 칸에는 안 들어감)
     out.push(row);
   });
   return out;
+}
+// 단가 검색용 표 데이터: 톤별 단가(권역 한 줄) + M단가(지역 한 줄) + 검색 목록. 엑셀 수식과 같은 규칙으로 미리 계산한 값도 줌
+function _lnlRateBook() {
+  const R = (typeof RATES !== 'undefined') ? RATES : {};
+  const M = (typeof MJIM_RATES !== 'undefined') ? MJIM_RATES : [];
+  const tons = LNL_SEARCH_TONS.slice();
+  Object.keys(R).forEach(rg => Object.keys(R[rg] || {}).forEach(v => { if(!tons.includes(v)) tons.push(v); }));
+  const mj = M.map(m => ({ area: m.area, region: m.region, tokens: _lnlMjimTokens(m), key: '/' + _lnlMjimTokens(m).join('/') + '/', rates: Object.keys(LNL_MJIM_PLT).map(sz => parseInt(m[sz]) || 0) }));
+  const ton = Object.keys(R).map(rg => {
+    const area = _lnlRateArea(rg);
+    const mi = mj.findIndex(x => x.tokens.includes(area));
+    return { area, date: (LNL_RATE_META.appliedOf[area] || LNL_RATE_META.applied), rates: tons.map(v => parseInt((R[rg] || {})[v]) || 0), mIdx: mi };
+  });
+  const list = ton.map(t => t.area);
+  mj.forEach(x => x.tokens.forEach(t => { if(!list.includes(t)) list.push(t); }));
+  const lookup = key => {
+    const k = String(key == null ? '' : key).trim();
+    const t = ton.find(x => x.area === k);
+    const m = mj.find(x => x.key.indexOf('/' + k + '/') >= 0);
+    return { ton: LNL_SEARCH_TONS.map(v => { const v2 = t ? t.rates[tons.indexOf(v)] : 0; return v2 > 0 ? v2 : '-'; }),
+      m: Object.keys(LNL_MJIM_PLT).map((sz, i) => (m && m.rates[i] > 0) ? m.rates[i] : '-'),
+      mName: m ? (m.area + ' · ' + m.region) : '-' };
+  };
+  return { tons, ton, mj, list, lookup };
 }
 async function exportLnlSettle() {
   const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
@@ -15635,18 +15663,18 @@ async function exportLnlSettle() {
   if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('락앤락 ' + date);
-  const NC = LNL_WMS_HEADERS.length;                       // 18칸
-  const lastCol = String.fromCharCode(64 + NC);            // 'R'
-  const RATE_COL = 10;                                     // 계약단가 (합계 안 냄)
-  const moneyCols = [11, 12, 13, 14, 15, 16, 17];
+  const NC = LNL_WMS_HEADERS.length;                       // 17칸
+  const lastCol = String.fromCharCode(64 + NC);            // 'Q'
+  const moneyCols = [10, 11, 12, 13, 14, 15, 16];          // 기본료~비용합계 (J~P)
   const NOTE_IDX = NC - 1;
   const GRAY = { argb: 'FF718096' };
   const THIN_B = { top: { style: 'thin', color: { argb: 'FFcbd5e0' } }, bottom: { style: 'thin', color: { argb: 'FFcbd5e0' } }, left: { style: 'thin', color: { argb: 'FFcbd5e0' } }, right: { style: 'thin', color: { argb: 'FFcbd5e0' } } };
   const LIGHT_GRAY_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4F6F9' } };
   const BLUE_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF374151' } };   // 표 머리글: 짙은 회색(차콜) — 인수증·기사 정산서의 파랑과 구분, 흑백 인쇄에도 동일
   const LIGHT_BLUE_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE5E7EB' } };   // 합계 줄: 옅은 회색
-  ws.columns = [6, 20, 12, 28, 8, 15, 10, 15, 12, 12, 12, 11, 11, 11, 11, 11, 13, 50].map(w => ({ width: w }));
-  ws.views = [{ showGridLines: false }];   // 눈금선 숨김
+  const YEL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF08A' } };
+  const SKY_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
+  ws.columns = [6, 20, 12, 28, 10, 15, 10, 15, 12, 12, 11, 11, 11, 11, 11, 13, 50].map(w => ({ width: w }));
 
   // 로고 + 제목 (기사 정산서와 같은 모양)
   try {
@@ -15685,8 +15713,74 @@ async function exportLnlSettle() {
   ws.getRow(5).height = 24;
   ws.getRow(6).height = 6;
 
-  // 표 머리글 (7행) + 내용
-  const HEAD_ROW = 7;
+  // ── 🔎 단가 검색 (7~9행, 화면 위쪽에 고정) ──
+  //   C7에 권역을 넣으면(목록에서 고르거나 직접 입력) 9행에 톤별 단가와 M단가가 나옴 — [단가]·[M단가] 시트를 찾는 수식
+  const book = _lnlRateBook();
+  const NT = book.ton.length + 1, NM = book.mj.length + 1;   // 단가·M단가 시트 마지막 행
+  const _sizes = Object.keys(LNL_MJIM_PLT);
+  let _key = '';
+  rows.some(r => {
+    const ci = r._ci || {};
+    if(ci.kind === 'ton') { _key = ci.area; return true; }
+    if(ci.kind === 'M') { const m = book.mj.find(x => (x.area + '-' + x.region) === ci.area); if(m && m.tokens[0]) { _key = m.tokens[0]; return true; } }
+    return false;
+  });
+  const pre = book.lookup(_key);
+  const sLabel = (addr, text) => { const c = ws.getCell(addr); c.value = text; c.fill = BLUE_BG; c.border = THIN_B; c.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; return c; };
+  ws.mergeCells('A7:B7'); sLabel('A7', '🔎 단가 검색');
+  ws.mergeCells('C7:D7');
+  const keyCell = ws.getCell('C7');
+  keyCell.value = _key || null;
+  keyCell.fill = YEL; keyCell.border = { top: { style: 'medium', color: { argb: 'FFCA8A04' } }, bottom: { style: 'medium', color: { argb: 'FFCA8A04' } }, left: { style: 'medium', color: { argb: 'FFCA8A04' } }, right: { style: 'medium', color: { argb: 'FFCA8A04' } } };
+  keyCell.font = { name: '맑은 고딕', size: 11, bold: true };
+  keyCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  keyCell.dataValidation = { type: 'list', allowBlank: true, formulae: ['목록!$A$1:$A$' + book.list.length], showErrorMessage: false,
+    showInputMessage: true, promptTitle: '권역 검색', prompt: '권역을 고르거나 직접 입력하세요 (예: 청주, 나주, 구미)' };
+  ws.mergeCells('E7:' + lastCol + '7');
+  const hint = ws.getCell('E7');
+  hint.value = '← 노란 칸에 권역을 고르거나 입력하면 계약 단가가 아래에 나옵니다. 전체 단가표는 [단가]·[M단가] 시트에 있습니다.';
+  hint.font = { name: '맑은 고딕', size: 9, color: GRAY };
+  hint.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  ws.getRow(7).height = 24;
+  // 8행 머리글 / 9행 단가: C~J 톤별, K~O M단가, P~Q M짐 지역
+  ws.mergeCells('A8:B8'); sLabel('A8', '구분');
+  ws.mergeCells('A9:B9');
+  const lab9 = ws.getCell('A9'); lab9.value = '계약 단가'; lab9.fill = LIGHT_GRAY_BG; lab9.border = THIN_B; lab9.font = { name: '맑은 고딕', size: 10, bold: true, color: GRAY }; lab9.alignment = { horizontal: 'center', vertical: 'middle' };
+  const _colL = n => { let s = ''; while(n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const K = 'TRIM($C$7)';
+  const valCell = (col, formula, result) => {
+    const c = ws.getCell(9, col);
+    c.value = { formula, result };
+    c.fill = SKY_BG; c.border = THIN_B; c.numFmt = '#,##0';
+    c.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FF1E3A8A' } };
+    c.alignment = { horizontal: 'center', vertical: 'middle' };
+  };
+  LNL_SEARCH_TONS.forEach((v, i) => {
+    const col = 3 + i;
+    sLabel(_colL(col) + '8', v);
+    const tc = _colL(2 + book.tons.indexOf(v));   // [단가] 시트의 그 톤 열
+    valCell(col, `IF(${K}="","",IFERROR(1/(1/INDEX(단가!$${tc}$2:$${tc}$${NT},MATCH(${K},단가!$A$2:$A$${NT},0))),"-"))`, _key ? pre.ton[i] : '');
+  });
+  _sizes.forEach((sz, i) => {
+    const col = 3 + LNL_SEARCH_TONS.length + i;   // K~O
+    const c8 = sLabel(_colL(col) + '8', 'M짐 ' + sz);
+    c8.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5B21B6' } };
+    const mc = _colL(3 + i);   // [M단가] 시트 C~G
+    valCell(col, `IF(${K}="","",IFERROR(1/(1/INDEX(M단가!$${mc}$2:$${mc}$${NM},MATCH("*/"&${K}&"/*",M단가!$H$2:$H$${NM},0))),"-"))`, _key ? pre.m[i] : '');
+    ws.getCell(9, col).font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FF5B21B6' } };
+  });
+  const mCol = 3 + LNL_SEARCH_TONS.length + _sizes.length;   // P
+  ws.mergeCells(8, mCol, 8, NC); const m8 = sLabel(_colL(mCol) + '8', 'M짐 지역'); m8.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5B21B6' } };
+  ws.mergeCells(9, mCol, 9, NC);
+  const m9 = ws.getCell(9, mCol);
+  m9.value = { formula: `IF(${K}="","",IFERROR(INDEX(M단가!$A$2:$A$${NM},MATCH("*/"&${K}&"/*",M단가!$H$2:$H$${NM},0))&" · "&INDEX(M단가!$B$2:$B$${NM},MATCH("*/"&${K}&"/*",M단가!$H$2:$H$${NM},0)),"- (M짐 지역 아님)"))`,
+    result: _key ? (pre.mName === '-' ? '- (M짐 지역 아님)' : pre.mName) : '' };
+  m9.fill = SKY_BG; m9.border = THIN_B; m9.font = { name: '맑은 고딕', size: 10, color: { argb: 'FF5B21B6' } }; m9.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  ws.getRow(8).height = 20; ws.getRow(9).height = 22; ws.getRow(10).height = 8;
+
+  // 표 머리글 (11행) + 내용 — 머리글까지 화면에 고정(스크롤해도 검색칸·머리글이 보임)
+  const HEAD_ROW = 11;
+  ws.views = [{ state: 'frozen', ySplit: HEAD_ROW, topLeftCell: 'A' + (HEAD_ROW + 1), showGridLines: false }];
   LNL_WMS_HEADERS.forEach((h, i) => {
     const c = ws.getCell(HEAD_ROW, i + 1);
     c.value = h; c.fill = BLUE_BG; c.border = THIN_B;
@@ -15700,15 +15794,12 @@ async function exportLnlSettle() {
       const c = ws.getCell(rowNo, ci + 1);
       c.value = v; c.border = THIN_B;
       c.font = { name: '맑은 고딕', size: 10 };
-      const isMoney = moneyCols.includes(ci + 1) || (ci + 1 === RATE_COL && typeof v === 'number');
+      const isMoney = moneyCols.includes(ci + 1);
       c.alignment = { horizontal: isMoney ? 'right' : ((ci === 3 || ci === NOTE_IDX) ? 'left' : 'center'), vertical: 'middle', wrapText: ci === NOTE_IDX };
       if(isMoney) c.numFmt = '#,##0';
-      if(ci + 1 === RATE_COL) c.font = { name: '맑은 고딕', size: 10, color: { argb: v === '실비' ? 'FF6D28D9' : 'FF475569' }, bold: v === '실비' };
     });
-    // 기본료가 계약단가와 다르면 노란 칸 (대조 표시)
-    if(typeof r[RATE_COL - 1] === 'number' && r[RATE_COL] !== r[RATE_COL - 1]) {
-      ws.getCell(rowNo, RATE_COL + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF08A' } };
-    }
+    // 비용합계 = 기본료~기타료 합 (수식, 값은 미리 계산해 넣어 둠 — 수식 계산 안 하는 뷰어에서도 금액이 보이게)
+    if(!r._follower) ws.getCell(rowNo, 16).value = { formula: `SUM(J${rowNo}:O${rowNo})`, result: r[15] };
     const _nl = String(r[NOTE_IDX] || '').length;
     ws.getRow(rowNo).height = _nl > 45 ? Math.min(20 + Math.ceil(_nl / 45 - 1) * 13, 90) : 20;
   });
@@ -15719,7 +15810,8 @@ async function exportLnlSettle() {
     c.border = THIN_B; c.fill = LIGHT_BLUE_BG;
     c.font = { name: '맑은 고딕', size: 10, bold: true };
     if(moneyCols.includes(ci)) {
-      c.value = rows.reduce((s, r) => s + (r[ci - 1] || 0), 0);
+      const L = _colL(ci);
+      c.value = { formula: `SUM(${L}${HEAD_ROW + 1}:${L}${sumRowNo - 1})`, result: rows.reduce((s, r) => s + (r[ci - 1] || 0), 0) };
       c.numFmt = '#,##0'; c.alignment = { horizontal: 'right', vertical: 'middle' };
     }
   }
@@ -15727,76 +15819,75 @@ async function exportLnlSettle() {
   sumLabel.value = '합계 (' + rows.length + '건)';
   sumLabel.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(sumRowNo).height = 24;
-  // 계약단가 안내 (원청 대조용)
-  const _noteRow = sumRowNo + 2;
-  ws.mergeCells('A' + _noteRow + ':' + lastCol + _noteRow);
-  const _nc = ws.getCell('A' + _noteRow);
-  _nc.value = '※ 계약단가: 두 번째 시트 [요율](락앤락 운송 요율표 양식)에서 권역·톤수로 찾아오는 수식입니다. 지방 M짐(혼적) 건은 M짐 단가로 찾습니다. '
-    + "기본료는 계약단가를 그대로 가져오며(수식), 계약단가와 다른 건만 금액을 직접 적고 노란 칸으로 표시합니다. '실비'는 요율표에 없는 권역·차종으로 실비 청구한 건입니다. 이번에 쓰인 요율은 [요율] 시트에 노란색으로 표시했습니다.";
-  _nc.font = { name: '맑은 고딕', size: 9, color: GRAY };
-  _nc.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-  ws.getRow(_noteRow).height = 30;
-  // 두 번째 시트 [요율]: 락앤락이 보낸 운송 요율표와 같은 양식(순번·적용일자·운송사·물류센터·권역·톤수·지불요율) — 2026-12-28 보스
-  //   톤수 요율 = ERP 단가표(RATES, 락앤락 요율표_20261228과 928칸 일치 확인) / 지방 M짐(혼적) = ERP M짐 단가(MJIM_RATES)를 뒤에 붙임
-  //   정산 시트의 계약단가 = 이 시트에서 권역·톤수로 찾는 수식(SUMIFS), 기본료 = 계약단가 칸을 가져오는 수식, 비용합계·합계 = SUM 수식
-  //   → 원청이 권역·톤수를 고치면 계약단가→기본료→합계가 따라 바뀜. 이번 정산서에 쓰인 줄은 노란색
-  const ws2 = wb.addWorksheet('요율');
-  const RH = ['순번', '적용일자', '운송사', '물류센터', '권역', '톤수', '지불요율', '비고'];
-  ws2.columns = [7, 12, 8, 28, 22, 9, 11, 26].map(w => ({ width: w }));
-  ws2.views = [{ state: 'frozen', ySplit: 1, showGridLines: false }];
-  RH.forEach((h, i) => { const c = ws2.getCell(1, i + 1); c.value = h; c.fill = BLUE_BG; c.border = THIN_B; c.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; });
+
+  // ── [단가] 시트: 락앤락 운송 요율표(톤별)를 권역 한 줄로 — 적용일자·운송사·물류센터는 위 안내 줄에 ──
+  //   톤 단가 = ERP 단가표(RATES, 락앤락 요율표_20261228과 928칸 일치 확인). 이번 정산서에 쓰인 칸은 노란색
+  const used = new Set();
+  rows.forEach(r => { if(!r._follower && r._ci && r._ci.rate > 0) used.add(r._ci.area + '|' + r._ci.ton); });
+  const headCell = (sh, r, c, text, bg) => { const x = sh.getCell(r, c); x.value = text; x.fill = bg || BLUE_BG; x.border = THIN_B; x.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; return x; };
+  const ws2 = wb.addWorksheet('단가');
+  const TH = ['권역'].concat(book.tons, ['적용일자', 'M짐 지역']);
+  ws2.columns = [14].concat(book.tons.map(() => 10), [12, 26]).map(w => ({ width: w }));
+  ws2.views = [{ state: 'frozen', xSplit: 1, ySplit: 1, showGridLines: false }];
+  TH.forEach((h, i) => headCell(ws2, 1, i + 1, h));
   ws2.getRow(1).height = 22;
-  const _tonOrder = ['라보', '1톤', '2.5톤', '3.5톤', '5톤', '5톤축', '11톤', '다마스'];   // 락앤락 요율표 순서
-  Object.keys(RATES).forEach(rg => Object.keys(RATES[rg] || {}).forEach(v => { if(!_tonOrder.includes(v)) _tonOrder.push(v); }));
-  const _rateList = [];
-  _tonOrder.forEach(v => Object.keys(RATES).forEach(rg => {
-    const val = parseInt((RATES[rg] || {})[v]) || 0;
-    if(val > 0) _rateList.push({ date: (LNL_RATE_META.appliedOf[_lnlRateArea(rg)] || LNL_RATE_META.applied), area: _lnlRateArea(rg), ton: v, rate: val, note: '' });
-  }));
-  (typeof MJIM_RATES !== 'undefined' ? MJIM_RATES : []).forEach(m => Object.keys(LNL_MJIM_PLT).forEach(sz => {
-    const val = parseInt(m[sz]) || 0;
-    if(val > 0) _rateList.push({ date: '', area: m.area + '-' + m.region, ton: sz, rate: val, note: 'M짐(혼적) ' + LNL_MJIM_PLT[sz] });
-  }));
-  const _used = new Set();
-  rows.forEach(r => { if(!r._follower && r._ci && r._ci.rate > 0) _used.add(r._ci.area + '|' + r._ci.ton); });
-  const YEL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF08A' } };
-  _rateList.forEach((x, i) => {
+  book.ton.forEach((t, i) => {
     const rn = i + 2;
-    const used = _used.has(x.area + '|' + x.ton);
-    [i + 1, x.date, LNL_RATE_META.carrier, LNL_RATE_META.center, x.area, x.ton, x.rate, used ? ('★ ' + date + ' 사용' + (x.note ? ' · ' + x.note : '')) : x.note].forEach((v, ci) => {
+    const mjName = t.mIdx >= 0 ? (book.mj[t.mIdx].area + ' · ' + book.mj[t.mIdx].region) : '';
+    [t.area].concat(t.rates.map(v => v > 0 ? v : null), [t.date, mjName]).forEach((v, ci) => {
       const c = ws2.getCell(rn, ci + 1);
-      c.value = (v === '' ? null : v); c.border = THIN_B;
-      c.font = { name: '맑은 고딕', size: 10, bold: used };
-      c.alignment = { horizontal: ci === 6 ? 'right' : (ci === 3 || ci === 7 ? 'left' : 'center'), vertical: 'middle' };
-      if(ci === 6) c.numFmt = '#,##0';
-      if(used) c.fill = YEL;
+      c.value = v; c.border = THIN_B;
+      const isRate = ci >= 1 && ci <= book.tons.length;
+      const u = isRate && used.has(t.area + '|' + book.tons[ci - 1]);
+      c.font = { name: '맑은 고딕', size: 10, bold: ci === 0 || u, color: ci === TH.length - 1 ? { argb: 'FF5B21B6' } : undefined };
+      c.alignment = { horizontal: isRate ? 'right' : (ci === TH.length - 1 ? 'left' : 'center'), vertical: 'middle' };
+      if(isRate) c.numFmt = '#,##0';
+      if(u) c.fill = YEL;
     });
   });
-  const R_END = _rateList.length + 1;
-  ws2.autoFilter = 'A1:H' + R_END;   // 권역·톤수로 걸러 보기
-  ws2.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
-  // 정산 시트 수식 (값은 미리 계산해 넣어 둠 — 수식 계산 안 하는 뷰어에서도 금액이 보이게)
-  //   계약단가(J): 권역(I)·톤(E) 칸으로 찾음. 칸 글자와 요율표 이름이 다르면(영종도(도로비별도), M짐 권역·사이즈) 찾는 이름을 수식에 직접 적음
-  const _q = s => '"' + String(s).replace(/"/g, '""') + '"';
-  const _rngA = `요율!$E$2:$E$${R_END}`, _rngT = `요율!$F$2:$F$${R_END}`, _rngV = `요율!$G$2:$G$${R_END}`;
-  const _mc = moneyCols.map(n => String.fromCharCode(64 + n));   // K..Q
-  rows.forEach((r, ri) => {
-    const rowNo = HEAD_ROW + 1 + ri;
-    if(r._follower) return;
-    const ci = r._ci || {};
-    const aRef = (ci.kind && String(r[8]) !== ci.area) ? _q(ci.area) : ('I' + rowNo);
-    const tRef = (ci.kind && String(r[4]) !== ci.ton) ? _q(ci.ton) : ('E' + rowNo);
-    ws.getCell(rowNo, RATE_COL).value = { formula: `IF(COUNTIFS(${_rngA},${aRef},${_rngT},${tRef})=0,"실비",SUMIFS(${_rngV},${_rngA},${aRef},${_rngT},${tRef}))`, result: r[RATE_COL - 1] };
-    // 기본료 = 계약단가 그대로면 J칸을 가져오는 수식 (실비·조정 건은 적은 금액 그대로 + 노란 칸)
-    if(typeof r[RATE_COL - 1] === 'number' && r[RATE_COL] === r[RATE_COL - 1]) ws.getCell(rowNo, RATE_COL + 1).value = { formula: 'J' + rowNo, result: r[RATE_COL] };
-    // 비용합계 = 기본료~기타료 합
-    ws.getCell(rowNo, 17).value = { formula: `SUM(K${rowNo}:P${rowNo})`, result: r[16] };
+  ws2.autoFilter = { from: 'A1', to: _colL(TH.length) + NT };
+  const n2 = NT + 2;
+  ws2.mergeCells(n2, 1, n2, TH.length);
+  const t2 = ws2.getCell(n2, 1);
+  t2.value = '※ 락앤락 운송 요율표 — 운송사 ' + LNL_RATE_META.carrier + ' · 물류센터 ' + LNL_RATE_META.center + ' · 단위 원. 노란 칸은 ' + date + ' 정산서에 쓰인 단가입니다. 빈 칸은 해당 차종 단가 없음(실비).';
+  t2.font = { name: '맑은 고딕', size: 9, color: GRAY }; t2.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  ws2.getRow(n2).height = 30;
+  ws2.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
+
+  // ── [M단가] 시트: 지방 M짐(혼적) 단가 = ERP M짐 단가(MJIM_RATES) ──
+  //   H열(숨김) = 검색어 '/영주/안동/상주/' — 단가 검색칸이 이 열에서 지역 이름을 찾음
+  const ws3 = wb.addWorksheet('M단가');
+  const MH = ['권역', '지역'].concat(_sizes.map(sz => sz + '\n(' + LNL_MJIM_PLT[sz] + ')'), ['검색어']);
+  ws3.columns = [8, 22, 11, 11, 11, 11, 11, 20].map(w => ({ width: w }));
+  ws3.views = [{ state: 'frozen', ySplit: 1, showGridLines: false }];
+  MH.forEach((h, i) => headCell(ws3, 1, i + 1, h, { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5B21B6' } }));
+  ws3.getRow(1).height = 32;
+  book.mj.forEach((m, i) => {
+    const rn = i + 2;
+    [m.area, m.region].concat(m.rates.map(v => v > 0 ? v : null), [m.key]).forEach((v, ci) => {
+      const c = ws3.getCell(rn, ci + 1);
+      c.value = v; c.border = THIN_B;
+      const isRate = ci >= 2 && ci <= 6;
+      const u = isRate && used.has(m.area + '-' + m.region + '|' + _sizes[ci - 2]);
+      c.font = { name: '맑은 고딕', size: 10, bold: ci === 0 || u };
+      c.alignment = { horizontal: isRate ? 'right' : (ci === 1 ? 'left' : 'center'), vertical: 'middle' };
+      if(isRate) c.numFmt = '#,##0';
+      if(u) c.fill = YEL;
+    });
   });
-  // 합계 줄도 SUM 수식
-  if(rows.length > 0) moneyCols.forEach((n, k) => {
-    const c = ws.getCell(sumRowNo, n);
-    c.value = { formula: `SUM(${_mc[k]}${HEAD_ROW + 1}:${_mc[k]}${sumRowNo - 1})`, result: rows.reduce((s, r) => s + (r[n - 1] || 0), 0) };
-  });
+  ws3.getColumn(8).hidden = true;
+  const n3 = NM + 2;
+  ws3.mergeCells(n3, 1, n3, 7);
+  const t3 = ws3.getCell(n3, 1);
+  t3.value = '※ 지방 M짐(혼적) 단가 · 단위 원. 노란 칸은 ' + date + ' 정산서에 쓰인 단가입니다. 단가 검색에서 \'광주\'는 경기 광주(톤 단가)이고, 전남 광주의 M단가는 \'광주광역시\'로 찾습니다.';
+  t3.font = { name: '맑은 고딕', size: 9, color: GRAY }; t3.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  ws3.getRow(n3).height = 30;
+  ws3.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
+
+  // ── [목록] 시트(숨김): 단가 검색칸 고르기 목록 = 톤 단가 권역 + M짐 지역 이름 ──
+  const ws4 = wb.addWorksheet('목록', { state: 'hidden' });
+  book.list.forEach((v, i) => { ws4.getCell(i + 1, 1).value = v; });
+
   // 인쇄: A4 가로 한 장 폭에 맞춤, 머리글 행 반복
   ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
     margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 }, horizontalCentered: true, printTitlesRow: HEAD_ROW + ':' + HEAD_ROW };
