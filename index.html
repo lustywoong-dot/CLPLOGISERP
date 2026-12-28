@@ -11797,7 +11797,22 @@ function parseBulkOrders() {
   resultEl.innerHTML = `<span style="color:var(--success)">✅ ${bulkParsedOrders.length}건 분석 완료</span>`;
 }
 
+// 🛡 일괄 저장 두 번 실행 방지 (2026-12-28) — 락앤락 번호 확인(시트 조회)으로 저장이 몇십 초 걸릴 때
+//    [전체 저장]을 또 누르면 같은 목록이 한 번 더 저장되며 다음 번호(_02 등)로 똑같은 건이 두 줄씩 생겼음
+let _bulkSaveBusy = false;
 async function saveBulkOrders() {
+  if(_bulkSaveBusy) { showToast('⏳ 일괄 저장 진행 중입니다 — 끝날 때까지 기다려 주세요'); return; }
+  _bulkSaveBusy = true;
+  const _btn = document.querySelector('button[onclick="saveBulkOrders()"]');
+  const _btnTxt = _btn ? _btn.textContent : '';
+  if(_btn) { _btn.disabled = true; _btn.style.opacity = '.6'; }
+  try { await _saveBulkOrdersInner(_btn); }
+  finally {
+    _bulkSaveBusy = false;
+    if(_btn) { _btn.disabled = false; _btn.style.opacity = ''; _btn.textContent = _btnTxt; }
+  }
+}
+async function _saveBulkOrdersInner(_btn) {
   if(bulkParsedOrders.length === 0) { showToast('⚠ 저장할 오더가 없습니다'); return; }
   
   const today = getTodayStr();
@@ -11846,7 +11861,12 @@ async function saveBulkOrders() {
     const _tempPrefix = dispatchMode === 'liquor'
       ? (_lqCenterVal() === 'db' ? 'HJD' : (_lqCenterVal() === 'hj' || _lqCenterVal() === 'etc') ? 'HJ' : _lqCenterVal() === 'yj' ? 'ECLP' : 'ACLP')
       : dispatchMode === 'general' ? 'GN' : 'P';
+    if(_btn) _btn.textContent = '⏳ 저장 중 ' + (i + 1) + '/' + bulkParsedOrders.length;
     if(o._dupOf) { skipped++; skippedCodes.push((o.clientName || '') + '(이미 등록)'); continue; }
+    // 🧾 저장 직전에도 같은 납품문서·배송일이 이미 있는지 다시 확인 (분석 뒤에 저장된 건 — 다른 PC·같은 목록 재저장)
+    if(o._lnlNew && o.docNo && dispatchLog.some(r => r && String(r.docNo || '').trim() === String(o.docNo).trim() && sanitizeDate(r.deliveryDate || r.date) === orderDeliveryDate)) {
+      skipped++; skippedCodes.push((o.clientName || '') + '(이미 등록)'); continue;
+    }
     let code = o.code || ('TEMP_' + (o._lnlNew ? 'P' : _tempPrefix) + '_' + today.replace(/-/g,'') + '_' + String(Date.now()).slice(-4) + '_' + i);
     // 🧾 락앤락 자체 번호: 분석 뒤에 다른 건이 그 번호를 썼으면(이 PC·다른 PC) 다음 번호로 — 남의 배차를 덮어쓰지 않게
     if(o._lnlNew && _isLnlOwnAny(code)) {
