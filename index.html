@@ -1823,6 +1823,7 @@ body.hide-cost-col .col-sensitive { display: none !important; }
         <button class="btn btn-sm" onclick="lnlSettleToday()">오늘</button>
         <span id="lnlSettleCount" style="font-size:12px;color:var(--text-light);margin-left:6px"></span>
         <span style="flex:1"></span>
+        <button class="btn btn-sm" onclick="lnlRelinkSettlement()" style="background:#7c3aed;color:white" title="배차 번호를 고친 뒤 기사 정산에 옛 번호가 남은 줄을 배송처·기사명으로 찾아 맞춥니다">🔗 정산 번호 맞추기</button>
         <button class="btn btn-sm" onclick="lnlSettleConfirmAll()" style="background:#059669;color:white" title="이 날짜의 미확정 건을 모두 확정합니다">✔ 전체 확정</button>
         <button class="btn btn-sm" onclick="exportLnlSettle()" style="background:#1a365d;color:white" title="확정된 건을 제출용 엑셀로 내려받습니다">📥 제출용 엑셀</button>
       </div>
@@ -15406,6 +15407,88 @@ function lnlSyncToSettlement(records) {
   return added + updated;
 }
 
+// 🔗 락앤락 배차 번호·배송일을 바꾸면 기사 정산 줄도 따라가게 (2026-12-28 보스: 12/28 번호를 고쳤는데 정산엔 옛 번호가 남음)
+// moves: [{ row: 정산줄 } 또는 { oldCode, oldDD }, rec: 배차건]
+// - 새 번호 줄이 정산에 없으면 옛 줄의 번호·날짜만 바꿈 (지급액·비고·인수증 그대로)
+// - 새 번호 줄이 이미 있으면 옛 줄의 빈칸 정보만 새 줄에 옮기고 옛 줄은 정리 (같은 건 두 줄 → 지급 2번 방지)
+// - 12/26 이전(WMS 엑셀이 정본) 건은 건드리지 않음
+function _lnlStlNorm(v) { return String(v == null ? '' : v).replace(/\s+/g, '').replace(/[()㈜（）]|주식회사|\(주\)|\(유\)/g, ''); }
+function _lnlStlMove(moves, opts) {
+  if(!Array.isArray(moves) || typeof settlementData === 'undefined' || !Array.isArray(settlementData)) return { renamed: 0, merged: 0 };
+  const dropKeys = new Set();
+  let renamed = 0, merged = 0;
+  moves.forEach(m => {
+    const r = m && m.rec;
+    if(!r) return;
+    const nc = String(r.code || '').trim(), nd = _lnlDateOf(r);
+    if(!nc || !nd || nd < LNL_OWN_CODE_FROM) return;
+    let old = m.row || null;
+    if(!old) {
+      const oc = String(m.oldCode || '').trim(), od = sanitizeDate(m.oldDD || '');
+      if(!oc || !od || od < LNL_OWN_CODE_FROM || (oc === nc && od === nd)) return;
+      // 옛 번호를 다른 배차건이 아직 쓰고 있으면 그 건의 정산 줄 → 건드리지 않음
+      if(dispatchLog.some(x => x && x !== r && String(x.code || '').trim() === oc && _lnlDateOf(x) === od)) return;
+      old = settlementData.find(d => d && String(d.client || '') === '락앤락' && String(d.dispCode || '').trim() === oc && sanitizeDate(d.date || '') === od) || null;
+    }
+    if(!old || settlementData.indexOf(old) < 0) return;
+    if(String(old.dispCode || '').trim() === nc && sanitizeDate(old.date || '') === nd) return;
+    const oldKey = (old.date || '') + '|' + (old.dispCode || '');
+    const tgt = settlementData.find(d => d && d !== old && String(d.dispCode || '').trim() === nc && sanitizeDate(d.date || '') === nd);
+    if(tgt) {
+      ['name', 'phone', 'vehicle', 'dest', 'area', 'category', 'note', 'receipt', 'receiptReason'].forEach(f => { if(!tgt[f] && old[f]) tgt[f] = old[f]; });
+      ['payment', 'kctcAmount'].forEach(f => { if(!(parseInt(tgt[f]) > 0) && parseInt(old[f]) > 0) tgt[f] = parseInt(old[f]); });
+      settlementData.splice(settlementData.indexOf(old), 1);
+      merged++;
+    } else {
+      old.dispCode = nc; old.date = nd;
+      if(r.clientName) old.dest = r.clientName;
+      if(r.delivery) old.area = r.delivery;
+      if(r.driverName) { old.name = r.driverName; old.phone = r.driverPhone || old.phone || ''; old.vehicle = r.vehicleNo || old.vehicle || ''; }
+      renamed++;
+    }
+    dropKeys.add(oldKey);
+  });
+  if(renamed || merged) {
+    saveSettlementLocal({ dropKeys });
+    // 확정된 건은 금액(매출)도 배차 기준으로 맞춤
+    try { lnlSyncToSettlement(moves.map(m => m && m.rec).filter(r => r && _lnlIsConfirmed(r))); } catch(e) {}
+    try { if(typeof updateDriverFilter === 'function') updateDriverFilter(); } catch(e) {}
+    try { if(typeof renderSettlement === 'function') renderSettlement(); } catch(e) {}
+  }
+  return { renamed, merged };
+}
+// 이미 어긋난 날짜 정리용: 이 날짜 락앤락 정산 줄 중 배차에 없는 번호를 배송처·기사명으로 찾아 맞춤
+function _lnlStlRelinkPlan(date) {
+  const disp = _lnlRowsOf(date);
+  const codes = new Set(disp.map(r => String(r.code || '').trim()));
+  const stale = settlementData.filter(d => d && String(d.client || '') === '락앤락' && sanitizeDate(d.date || '') === date && !codes.has(String(d.dispCode || '').trim()));
+  const plan = [], unknown = [];
+  stale.forEach(d => {
+    const dn = _lnlStlNorm(d.dest), nm = _lnlStlNorm(d.name);
+    let c = disp.filter(r => _lnlStlNorm(r.clientName) === dn && (!nm || _lnlStlNorm(r.driverName) === nm));
+    if(c.length === 0) { const c2 = disp.filter(r => _lnlStlNorm(r.clientName) === dn); if(c2.length === 1) c = c2; }   // 기사를 바꾼 경우: 배송처가 하나뿐이면 그 건
+    if(c.length === 1) {
+      const has = settlementData.some(x => x && x !== d && String(x.dispCode || '').trim() === String(c[0].code || '').trim() && sanitizeDate(x.date || '') === date);
+      plan.push({ row: d, rec: c[0], merge: has });
+    } else unknown.push(d);
+  });
+  return { plan, unknown };
+}
+function lnlRelinkSettlement() {
+  const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
+  if(date < LNL_OWN_CODE_FROM) { showToast('ℹ 12/26 이전 건은 WMS 엑셀이 기준이라 맞추지 않습니다'); return; }
+  const { plan, unknown } = _lnlStlRelinkPlan(date);
+  if(!plan.length && !unknown.length) { showToast('✅ ' + date + ' 기사 정산 번호가 배차와 모두 맞습니다'); return; }
+  let msg = date + ' 기사 정산 번호를 배차에 맞춥니다.\n';
+  if(plan.length) msg += '\n' + plan.map(p => '· ' + (p.row.dispCode || '(번호 없음)') + ' ' + (p.row.dest || '') + ' ' + (p.row.name || '') + ' → ' + p.rec.code + (p.merge ? '  (새 번호 줄이 이미 있어 옛 줄 정리)' : '')).join('\n');
+  if(unknown.length) msg += '\n\n⚠ 배차에서 못 찾아 그대로 두는 줄 ' + unknown.length + '개:\n' + unknown.map(d => '· ' + (d.dispCode || '') + ' ' + (d.dest || '') + ' ' + (d.name || '')).join('\n');
+  if(!plan.length) { alert(msg); return; }
+  if(!confirm(msg + '\n\n진행할까요? (지급액·비고·인수증은 그대로 옮깁니다)')) return;
+  const res = _lnlStlMove(plan);
+  showToast('🔗 기사 정산 번호 맞춤 — 변경 ' + res.renamed + '건' + (res.merged ? ' · 겹친 옛 줄 정리 ' + res.merged + '건' : ''), 5000);
+  renderLnlSettle();
+}
+
 function lnlSettleConfirm(id, on) {
   const rec = dispatchLog.find(r => r && String(r.id) === String(id));
   if(!rec) { renderLnlSettle(); return; }
@@ -22334,7 +22417,9 @@ async function saveDispatch(closeAfter) {
         return;
       }
       const updatedSiblings = [];
+      const _lnlStlMoves = [];   // 🔗 락앤락 번호·배송일이 바뀐 건 → 기사 정산 줄도 따라가게
       _assign.forEach((t, rec) => {
+        if(_isLnlCode(t.code) || _isLnlCode(rec.code)) _lnlStlMoves.push({ oldCode: t.code, oldDD: t.deliveryDate || t.date || '', rec: t });
         Object.keys(rec).forEach(k => { if(k !== 'id') t[k] = rec[k]; });
         if(t !== existing) updatedSiblings.push(t);
       });
@@ -22361,6 +22446,7 @@ async function saveDispatch(closeAfter) {
 
       // HJ로지스 건은 WMS 실적 엑셀이 없으므로 배차 수정 내용을 정산에도 반영
       try { syncHJToSettlement([existing].concat(updatedSiblings, addedRecords)); } catch(e) { console.warn('HJ 정산 반영 실패:', e.message); }
+      try { const _mv = _lnlStlMove(_lnlStlMoves); if(_mv.renamed || _mv.merged) showToast('🔗 기사 정산 번호도 함께 변경 (' + (_mv.renamed + _mv.merged) + '건)', 4000); } catch(e) { console.warn('락앤락 정산 번호 반영 실패:', e.message); }
 
       // 수정된 배송일이 필터 범위 밖이면 자동 확장
       autoExpandDateRange(existing.deliveryDate || existing.date || '');
