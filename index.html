@@ -4083,7 +4083,10 @@ function loadRecord(id) {
   document.getElementById('deliveryContact').value = r.deliveryContact || '';
   document.getElementById('deliveryPhone').value = r.deliveryPhone || '';
   document.getElementById('boxCount').value = r.boxes || 0;
-  document.getElementById('extraWorkFee').value = r.extraWorkFee || 0;
+  // 🧾 락앤락: 작업비는 직접 입력 방식 — 예전에 자동으로 들어간 작업비(manualFee)도 칸에 합쳐 보여줌 (다시 저장해도 작업비 합계 그대로)
+  document.getElementById('extraWorkFee').value = dispatchMode === 'locknlock'
+    ? ((parseInt(r.manualFee) || 0) + (parseInt(r.extraWorkFee) || 0))
+    : (r.extraWorkFee || 0);
   { const _w = document.getElementById('lnlWaitFee'), _e = document.getElementById('lnlEtcFee'); if(_w) _w.value = parseInt(r.waitFee) || 0; if(_e) _e.value = parseInt(r.etcFee) || 0; const _dn = document.getElementById('lnlDocNo'); if(_dn) _dn.value = (r.docNo === undefined || r.docNo === null) ? '' : String(r.docNo); }
   // 기사 정보를 다중 입력 행에 로드
   resetDriverRows();
@@ -6817,8 +6820,9 @@ function calculate() {
   }
   
   // 수작업비 (일반 모드: 수작업비 자동계산 없음 — 직접 입력)
+  // 🧾 락앤락도 자동계산 없음 (2026-12-28 보스: WMS처럼 기본료만 자동, 작업비·대기료·경유료·기타료는 직접 입력) → 🔧작업비 칸에 입력
   let manualFee = 0;
-  if(boxes >= 50 && dispatchMode !== 'general' && !_lqActual) {
+  if(boxes >= 50 && dispatchMode !== 'general' && dispatchMode !== 'locknlock' && !_lqActual) {
     manualFee = (dispatchMode === 'liquor' ? LIQUOR_WORK_FEE[vehicle] : MANUAL_FEE[vehicle]) || 0;
   }
   // 🚚 주류 다중 차량: 작업비도 대수·톤수만큼 합산
@@ -11288,7 +11292,7 @@ function applyOrder() {
     _setv('deliveryContact', parsedOrder.contact || '');
     _setv('deliveryPhone', parsedOrder.phone || '');
     _setv('memo', '');
-    _setv('lnlWaitFee', '0'); _setv('lnlEtcFee', '0');
+    _setv('lnlWaitFee', '0'); _setv('lnlEtcFee', '0'); _setv('extraWorkFee', '0');
     _setv('lnlDocNo', parsedOrder.docNo || '');
     document.getElementById('dispatchCode').value = '';   // 앞 건의 코드가 남아 있으면 그 건을 덮어쓰게 됨
     autoFillLnlCode();
@@ -11907,10 +11911,7 @@ async function _saveBulkOrdersInner(_btn) {
     };
     if(o._lnlNew) {
       record.docNo = o.docNo || ''; record.etcFee = 0;
-      // 🧾 50박스 이상 작업비 자동 — 배차 등록 화면 저장(saveDispatch)과 같은 규칙 (2026-12-28)
-      // 예전엔 일괄 저장 건만 0원으로 들어가, 정산 탭에서 작업비를 넣은 뒤 화면에서 다시 저장하면 자동 작업비가 또 더해져 두 배가 됐음
-      const _mf = (record.boxes >= 50 && record.vehicle) ? (MANUAL_FEE[record.vehicle] || 0) : 0;
-      if(_mf > 0) { record.manualFee = _mf; record.total = (record.baseRate || 0) + _mf; }
+      // 작업비는 자동 없음 — 기본료만 (2026-12-28 보스: WMS처럼 작업비·대기료·경유료·기타료는 직접 입력)
     }
     
     dispatchLog.unshift(record);
@@ -21989,7 +21990,7 @@ async function saveDispatch(closeAfter) {
   if(_saveLqMV) baseRate = _saveLqMV.sumBase;
 
   let manualFee = 0;
-  if(type !== 'M짐' && boxes >= 50 && !_lqActualSave) manualFee = (dispatchMode === 'liquor' ? LIQUOR_WORK_FEE[vehicle] : MANUAL_FEE[vehicle]) || 0;
+  if(type !== 'M짐' && boxes >= 50 && !_lqActualSave && dispatchMode !== 'locknlock') manualFee = (dispatchMode === 'liquor' ? LIQUOR_WORK_FEE[vehicle] : MANUAL_FEE[vehicle]) || 0;
   if(_saveLqMV) manualFee = _saveLqMV.sumWork;
   let waitFee = waitH > 2 ? (waitH - 2) * 10000 : 0;
   if(_saveLqMV) waitFee *= _saveLqMV.count;
