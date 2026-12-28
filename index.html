@@ -10600,8 +10600,14 @@ function parseOrder() {
 
 // 락앤락 새 오더의 '차량' 칸 글자(1t, 5t 축 …) 또는 PLT 수 → ERP 차량 이름
 // PLT 기준은 락앤락 양식의 대응표: 1→라보, 2→1톤, 3→2.5톤, 4→3.5톤, 5~10→5톤, 11~14→5톤축, 15~18→11톤
+// 차량 칸의 대수: '5T*2'·'5T+2'·'5Tx2' = 5톤 2대 (2026-12-28 보스) → 2, 표시 없으면 1
+function _lnlVehicleCount(vehTxt) {
+  const m = String(vehTxt || '').replace(/\s+/g, '').match(/[*x×+](\d)$/i);
+  const n = m ? parseInt(m[1], 10) : 1;
+  return n >= 2 && n <= 9 ? n : 1;
+}
 function _lnlVehicleFromOrder(vehTxt, plt) {
-  const t = String(vehTxt || '').replace(/\s+/g, '').toLowerCase();
+  const t = String(vehTxt || '').replace(/\s+/g, '').toLowerCase().replace(/[*x×+]\d$/, '');   // '5t*2' → '5t'
   const map = { '다마스':'다마스', '라보':'라보', '1t':'1톤', '1톤':'1톤', '2.5t':'2.5톤', '2.5톤':'2.5톤', '3.5t':'3.5톤', '3.5톤':'3.5톤',
                 '5t':'5톤', '5톤':'5톤', '5t축':'5톤축', '5톤축':'5톤축', '11t':'11톤', '11톤':'11톤' };
   if(map[t]) return map[t];
@@ -10643,7 +10649,8 @@ function _lnlParseNewOrderParts(parts) {
     pltTxt, plt, vehTxt,
     // PLT 칸 'P-2' = 수작업(손으로 내림), 'KPP-2'·'PP-2' = 파렛트 진행 (2026-12-28 보스)
     handWork: /^P\s*-/i.test(pltTxt),
-    vehicle: _lnlVehicleFromOrder(vehTxt, plt),
+    vehCount: _lnlVehicleCount(vehTxt),
+    vehicle: _lnlVehicleFromOrder(vehTxt, _lnlVehicleCount(vehTxt) > 1 ? Math.ceil(plt / _lnlVehicleCount(vehTxt)) : plt),
     gubun: String(parts[i + 3] || '').trim(),
     clientName: String(parts[i + 4] || '').trim(),
     // 새 양식은 '이름(010-…)' 꼴이 많음 → 괄호를 풀어 이름·전화로 읽히게 함 / 칸 안 줄바꿈은 띄어쓰기로
@@ -10716,23 +10723,40 @@ function _lnlParseBulkNewOrders(raw, today) {
       order.baseRate = RATES[order.delivery][order.vehicle];
       order.total = order.baseRate;
     }
-    // 이미 등록된 건(같은 납품문서 + 같은 배송일) → 저장 제외
+    // 차량 여러 대 오더('5T*2' 등) → 대수만큼 따로 등록 (번호도 따로, 각각 기본료 — 2026-12-28 보스). PLT·박스는 나눠 넣고 비고에 총량 표시
+    const _cnt = p.vehCount || 1;
+    const _orders = [];
+    if(_cnt > 1) {
+      const tp = parseInt(order.pallet, 10) || 0, tb = order.boxes || 0;
+      for(let k = 0; k < _cnt; k++) {
+        const o2 = { ...order, _vehPart: (k + 1) + '/' + _cnt };
+        if(tp) o2.pallet = String(Math.floor(tp / _cnt) + (k < tp % _cnt ? 1 : 0));
+        if(tb) o2.boxes = Math.floor(tb / _cnt) + (k < tb % _cnt ? 1 : 0);
+        o2.memo = '[' + (order.vehicle || '차량') + ' ' + _cnt + '대 중 ' + (k + 1) + '호차 · 총 ' + (tp || '-') + 'PLT/' + (tb || '-') + '박스]' + (order.memo ? ' / ' + order.memo : '');
+        _orders.push(o2);
+      }
+    } else _orders.push(order);
+    // 이미 등록된 건(같은 납품문서 + 같은 배송일) → 저장 제외 (여러 대로 나눈 건은 같은 납품문서라 묶어서 판단)
+    let _dup = '';
     if(order.docNo) {
       const dk = order.docNo + '|' + order.deliveryDate;
       const ex = dispatchLog.find(r => r && String(r.docNo || '').trim() === order.docNo && sanitizeDate(r.deliveryDate || r.date) === order.deliveryDate);
-      if(ex) order._dupOf = ex.code || '기존 건';
-      else if(docSeen.has(dk)) order._dupOf = '위 줄과 같음';
+      if(ex) _dup = ex.code || '기존 건';
+      else if(docSeen.has(dk)) _dup = '위 줄과 같음';
       docSeen.add(dk);
     }
-    // 자체 배차번호 (12/26 배송분부터) — P_MMDD_차종_NN, 배송일+차종마다 이어서 (차량 미정이면 000)
-    const dd = order.deliveryDate;
-    if(!order._dupOf && /^\d{4}-\d{2}-\d{2}$/.test(dd) && dd >= LNL_OWN_CODE_FROM) {
-      const uk = dd + '|' + _lnlVehCode(order.vehicle || '');
-      if(used[uk] === undefined) used[uk] = _lnlMaxSeq2(dd, order.vehicle || '');
-      used[uk]++;
-      order.code = _lnlMakeCode2(dd, order.vehicle || '', used[uk]);
-    }
-    out.push(order);
+    _orders.forEach(o => {
+      if(_dup) o._dupOf = _dup;
+      // 자체 배차번호 (12/26 배송분부터) — P_MMDD_차종_NN, 배송일+차종마다 이어서 (차량 미정이면 000)
+      const dd = o.deliveryDate;
+      if(!o._dupOf && /^\d{4}-\d{2}-\d{2}$/.test(dd) && dd >= LNL_OWN_CODE_FROM) {
+        const uk = dd + '|' + _lnlVehCode(o.vehicle || '');
+        if(used[uk] === undefined) used[uk] = _lnlMaxSeq2(dd, o.vehicle || '');
+        used[uk]++;
+        o.code = _lnlMakeCode2(dd, o.vehicle || '', used[uk]);
+      }
+      out.push(o);
+    });
   });
   return out.length ? out : null;
 }
@@ -10772,6 +10796,7 @@ function parseExcelRow(raw) {
     if(_nr.docNo) parsedOrder.docNo = _nr.docNo;
     if(_nr.memo) parseMemoField(_nr.memo);
     if(_nr.handWork) parsedOrder._handWork = true;
+    if(_nr.vehCount > 1) { parsedOrder._vehCount = _nr.vehCount; showToast('ℹ 차량 ' + _nr.vehCount + '대 오더(' + _nr.vehTxt + ') — 이 건 저장 후 같은 오더를 ' + (_nr.vehCount - 1) + '번 더 등록하세요 (일괄 입력은 자동으로 나눠 등록)', 7000); }
     parsedOrder._detectLog = '락앤락 새 양식: PLT=' + (_nr.pltTxt || '-') + (_nr.handWork ? '(수작업)' : '') + ' 차량=' + (_nr.vehTxt || '-') + ' → ' + (_nr.vehicle || '직접 선택');
     return;
   }
@@ -11306,7 +11331,8 @@ function applyOrder() {
   let memoItems = [];
   if(parsedOrder.arrivalTime) memoItems.push(parsedOrder.arrivalTime);
   if(parsedOrder.request) memoItems.push(parsedOrder.request);
-  if(parsedOrder._handWork) memoItems.unshift('[수작업]');   // 🧾 락앤락 PLT 칸 'P-' = 수작업 → 비고 맨 앞에 (기사 문자·작업비 입력 참고)
+  if(parsedOrder._handWork) memoItems.unshift('[수작업]');
+  if(parsedOrder._vehCount > 1) memoItems.unshift('[' + (parsedOrder.vehicle || '차량') + ' ' + parsedOrder._vehCount + '대 오더]');   // 🧾 락앤락 PLT 칸 'P-' = 수작업 → 비고 맨 앞에 (기사 문자·작업비 입력 참고)
   if(memoItems.length > 0) document.getElementById('memo').value = memoItems.join(' / ');
   
   // 자동 계산 + 문자 생성
@@ -11790,7 +11816,7 @@ function parseBulkOrders() {
       <td style="padding:4px;font-weight:700;color:var(--primary)">${o._dupOf ? '<span style="color:#dc2626" title="같은 납품문서·배송일이 이미 등록돼 있어 저장하지 않습니다">⛔이미 등록 (' + o._dupOf + ')</span>' : (o.code || '<span style=color:#d97706>⏳미정</span>')}</td>
       <td style="padding:4px">${o.clientName || '-'}</td>
       <td style="${dateCellStyle}">${dateDisplay}${dateBadge}</td>
-      <td style="padding:4px">${o.vehicle || (o._lnlNew ? '<span style="color:#dc2626">⚠직접 선택</span>' : '-')}</td>
+      <td style="padding:4px">${o.vehicle || (o._lnlNew ? '<span style="color:#dc2626">⚠직접 선택</span>' : '-')}${o._vehPart ? ' <span style="background:#dbeafe;color:#1e40af;border-radius:3px;padding:0 3px;font-size:10px;font-weight:700" title="차량 여러 대 오더 — 대수만큼 따로 등록">' + o._vehPart + '호차</span>' : ''}</td>
       <td style="padding:4px;text-align:center">${o.pallet || '-'}${o._handWork ? ' <span style="background:#fef3c7;color:#b45309;border-radius:3px;padding:0 3px;font-size:10px;font-weight:700" title="PLT 칸이 P- → 수작업 (작업비 직접 입력)">수작업</span>' : ''}</td>
       <td style="padding:4px;text-align:right;color:var(--accent);font-weight:600">${o.baseRate ? o.baseRate.toLocaleString() : '-'}</td>
       <td style="padding:4px;color:${o.delivery ? 'var(--success)' : 'var(--danger)'};font-weight:600">${o.delivery || '⚠미감지'}</td>
@@ -11862,6 +11888,7 @@ async function _saveBulkOrdersInner(_btn) {
   const userName = getUserName() || '-';
   let saved = 0, skipped = 0;
   const skippedCodes = [];
+  const _runIds = new Set();   // 이번 저장에서 만든 건 (여러 대로 나눈 같은 납품문서 건을 '이미 등록'으로 오인하지 않게)
   
   for(let i = 0; i < bulkParsedOrders.length; i++) {
     const o = bulkParsedOrders[i];
@@ -11873,7 +11900,7 @@ async function _saveBulkOrdersInner(_btn) {
     if(_btn) _btn.textContent = '⏳ 저장 중 ' + (i + 1) + '/' + bulkParsedOrders.length;
     if(o._dupOf) { skipped++; skippedCodes.push((o.clientName || '') + '(이미 등록)'); continue; }
     // 🧾 저장 직전에도 같은 납품문서·배송일이 이미 있는지 다시 확인 (분석 뒤에 저장된 건 — 다른 PC·같은 목록 재저장)
-    if(o._lnlNew && o.docNo && dispatchLog.some(r => r && String(r.docNo || '').trim() === String(o.docNo).trim() && sanitizeDate(r.deliveryDate || r.date) === orderDeliveryDate)) {
+    if(o._lnlNew && o.docNo && dispatchLog.some(r => r && !_runIds.has(r.id) && String(r.docNo || '').trim() === String(o.docNo).trim() && sanitizeDate(r.deliveryDate || r.date) === orderDeliveryDate)) {
       skipped++; skippedCodes.push((o.clientName || '') + '(이미 등록)'); continue;
     }
     let code = o.code || ('TEMP_' + (o._lnlNew ? 'P' : _tempPrefix) + '_' + today.replace(/-/g,'') + '_' + String(Date.now()).slice(-4) + '_' + i);
@@ -11920,6 +11947,7 @@ async function _saveBulkOrdersInner(_btn) {
     }
     
     dispatchLog.unshift(record);
+    _runIds.add(record.id);
     saved++;
   }
   
