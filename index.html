@@ -15782,7 +15782,7 @@ async function exportLnlSettle() {
   });
   _sizes.forEach((sz, i) => {
     const col = 3 + LNL_SEARCH_TONS.length + i;   // K~O
-    const c8 = sLabel(_colL(col) + '8', 'M짐 ' + sz);
+    const c8 = sLabel(_colL(col) + '8', sz);
     c8.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5B21B6' } };
     const mc = _colL(3 + i);   // [M단가] 시트 C~G
     valCell(col, `IF(${K}="","",IFERROR(1/(1/INDEX(M단가!$${mc}$2:$${mc}$${NM},MATCH("*/"&${K}&"/*",M단가!$H$2:$H$${NM},0))),"-"))`, _key ? pre.m[i] : '');
