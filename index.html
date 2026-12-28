@@ -15584,8 +15584,8 @@ function _lnlExportRows(date) {
     no++;
     const ci = _lnlContractInfo(r);
     const cr = ci.rate;
-    // 혼적(M짐)으로 청구한 일반 차량 건은 톤 칸에 M 사이즈를 같이 적음 — 원청이 M단가로 대조하도록
-    const veh = (ci.kind === 'M' && String(r.type || '') !== 'M짐') ? String(r.vehicle || '') + ' (M짐 ' + ci.size + ')' : (r.vehicle || '');
+    // M짐(혼적 포함) 건은 톤 칸에 M 사이즈만 '1M', '2M'처럼 적음 — 권역 칸이 따로 있으니 (보스 2026-12-28)
+    const veh = ci.kind === 'M' ? ci.size : (r.vehicle || '');
     const row = [no, LNL_EXPORT_CENTER, _lnlDateOf(r), r.clientName || '', veh, r.vehicleNo || '', r.driverName || '', r.driverPhone || '', r.delivery || '',
       follower ? '-' : (cr || '실비'),
       follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum, r.lnlNote || ''];
