@@ -10697,6 +10697,8 @@ function _splitTsvQuoted(raw) {
 // 🧾 일괄 입력: 락앤락 새 오더 양식이면 줄마다 읽어 일괄 등록용 오더 목록을 만듦 (아니면 null → 기존 방식)
 // - 12/26 배송분부터 자체 배차번호 P_MMDD_차종_NN 자동 부여 (배송일·차종별 다음 번호, 붙여넣은 건끼리도 이어서)
 // - 같은 납품문서·배송일이 이미 등록돼 있으면 '이미 등록'으로 표시하고 저장에서 뺌 (같은 엑셀을 두 번 붙여넣어도 두 번 안 들어감)
+// 배송처명 비교용: 띄어쓰기·㈜·(주)·주식회사 차이는 같은 이름으로
+function _lnlNameKey(n) { return String(n == null ? '' : n).replace(/\s+/g, '').replace(/㈜|\(주\)|주식회사/g, '').toLowerCase(); }
 function _lnlParseBulkNewOrders(raw, today) {
   const rows = _splitTsvQuoted(raw) || String(raw || '').split('\n').map(l => l.split('\t'));
   const data = rows.map(r => r.map(c => String(c == null ? '' : c).trim()))
@@ -10707,6 +10709,7 @@ function _lnlParseBulkNewOrders(raw, today) {
   if(hit === 0 || hit < data.length * 0.5) return null;
   const used = {};   // '배송일|차종' → 이번에 붙인 번호
   const docSeen = new Set();
+  const _nameTaken = new Set();   // 납품문서 없이 등록된 건을 배송처명으로 짝지은 것 (한 건에 한 오더만)
   const out = [];
   parsed.forEach((p, idx) => {
     if(!p || !p.clientName) return;
@@ -10766,6 +10769,23 @@ function _lnlParseBulkNewOrders(raw, today) {
       // 📝 이미 등록된 건의 정산 비고가 비어 있으면 원본 비고만 채움 (원청 요청 — 다시 붙여넣기로 지난 건도 채우기)
       if(ex && p.orderNote) { const _nf = exs.filter(r => !String(r.lnlNote || '').trim()).map(r => r.id); if(_nf.length) order._noteFillIds = _nf; }
       docSeen.add(dk);
+      // 📝 납품문서 번호 없이 등록된 건(12/28~29 등록분 — 번호가 저장 안 됨) → 같은 배송일·같은 배송처명이면 같은 오더로 보고
+      //    새로 만들지 않고('이미 등록') 비어 있는 정산 비고·납품문서만 채움 (2026-12-28 보스: 28·29일 비고가 안 들어옴)
+      if(!ex) {
+        const _nm = _lnlNameKey(order.clientName);
+        const cands = _nm ? dispatchLog.filter(r => r && !_nameTaken.has(String(r.id)) && !String(r.docNo || '').trim()
+          && _isLnlCode(String(r.code || '')) && sanitizeDate(r.deliveryDate || r.date) === order.deliveryDate && _lnlNameKey(r.clientName) === _nm) : [];
+        if(cands.length) {
+          // 같은 배송처가 여러 오더일 때 엇갈리지 않게: 차량이 같은 건, 여러 대 오더면 'N호차' 건을 먼저
+          const _sc = r => (order.vehicle && String(r.vehicle || '') === order.vehicle ? 0 : 2) + ((/호차/.test(String(r.memo || '')) === (_cnt > 1)) ? 0 : 1);
+          cands.sort((x, y) => _sc(x) - _sc(y));
+          const take = cands.slice(0, Math.max(_cnt, 1));
+          take.forEach(r => _nameTaken.add(String(r.id)));
+          _dup = (take[0].code || '기존 건');
+          const _nf = take.filter(r => (p.orderNote && !String(r.lnlNote || '').trim()) || !String(r.docNo || '').trim()).map(r => r.id);
+          if(_nf.length) order._noteFillIds = _nf;
+        }
+      }
     }
     _orders.forEach((o, k) => {
       if(_dup) o._dupOf = _dup;
@@ -11938,10 +11958,14 @@ async function _saveBulkOrdersInner(_btn) {
       : dispatchMode === 'general' ? 'GN' : 'P';
     if(_btn) _btn.textContent = '⏳ 저장 중 ' + (i + 1) + '/' + bulkParsedOrders.length;
     // 📝 이미 등록된 건: 정산 비고가 비어 있으면 원본 비고만 채움 (금액·차량 등은 그대로)
-    if(o._noteFillIds && o.lnlNote) {
+    if(o._noteFillIds && (o.lnlNote || o.docNo)) {
       o._noteFillIds.forEach(id => {
         const ex = dispatchLog.find(r => r && String(r.id) === String(id));
-        if(ex && !String(ex.lnlNote || '').trim()) { ex.lnlNote = o.lnlNote; if(!_updRecs.includes(ex)) _updRecs.push(ex); _noteFilled++; }
+        if(!ex) return;
+        let _ch = false;
+        if(o.lnlNote && !String(ex.lnlNote || '').trim()) { ex.lnlNote = o.lnlNote; _ch = true; _noteFilled++; }
+        if(o.docNo && !String(ex.docNo || '').trim()) { ex.docNo = o.docNo; _ch = true; }   // 납품문서도 비어 있으면 채움 (다음부터 번호로 짝지음)
+        if(_ch && !_updRecs.includes(ex)) _updRecs.push(ex);
       });
     }
     if(o._dupOf) { skipped++; skippedCodes.push((o.clientName || '') + '(이미 등록)'); continue; }
