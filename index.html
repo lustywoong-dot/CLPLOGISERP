@@ -1826,7 +1826,8 @@ body.hide-cost-col .col-sensitive { display: none !important; }
         <span style="flex:1"></span>
         <button class="btn btn-sm" onclick="lnlRelinkSettlement()" style="background:#7c3aed;color:white" title="배차 번호를 고친 뒤 기사 정산에 옛 번호가 남은 줄을 배송처·기사명으로 찾아 맞춥니다">🔗 정산 번호 맞추기</button>
         <button class="btn btn-sm" onclick="lnlSettleConfirmAll()" style="background:#059669;color:white" title="이 날짜의 미확정 건을 모두 확정합니다">✔ 전체 확정</button>
-        <button class="btn btn-sm" onclick="exportLnlSettle()" style="background:#1a365d;color:white" title="확정된 건을 제출용 엑셀로 내려받습니다">📥 제출용 엑셀</button>
+        <button class="btn btn-sm" onclick="exportLnlSettle()" style="background:#1a365d;color:white" title="확정된 건을 제출용 엑셀로 내려받습니다 (KCTC 제출용 — 금액·단가 포함)">📥 제출용 엑셀</button>
+        <button class="btn btn-sm" onclick="exportLnlVehicles()" style="background:#fff;color:#0f766e;border:1px solid #0f766e" title="락앤락 직원 전달용: 배송처·톤·차량번호·기사·연락처만 (금액 없음)">🚚 차량 정보 (락앤락용)</button>
       </div>
       <div style="overflow-x:auto">
         <table class="data-table" id="lnlSettleTable" style="font-size:12px;white-space:nowrap">
@@ -15926,6 +15927,63 @@ async function exportLnlSettle() {
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   showToast('📥 제출용 엑셀 ' + rows.length + '건 내려받기 완료');
+}
+
+// 🚚 락앤락 직원 전달용 차량 정보 (2026-12-28 보스: 락앤락 직원은 차량 정보만 필요, 금액은 빼고)
+//   ⚠ 금액·단가·내부 번호는 절대 넣지 않음 — 제출용 정산서(KCTC 전용)가 락앤락에 잘못 간 일이 있었음
+//   확정 여부와 관계없이 그날 배차 전부 (배차 당일에 차량을 알려 주는 용도)
+const LNL_VEH_HEADERS = ['순번', '배송일자', '배송처명', '납품문서', '톤', '차량번호', '기사명', '연락처'];
+function _lnlVehicleRows(date) {
+  return _lnlRowsOf(date).map((r, i) => {
+    const dv = _lnlDriverOf(r);   // 실제 운행 기사 (합짐은 기사 정산에서 고친 기사)
+    // 톤 = 실제 차량 (혼적이어도 실제 톤수, M짐은 'M짐 1.5M' → '1.5M')
+    return [i + 1, _lnlDateOf(r), r.clientName || '', String(r.docNo == null ? '' : r.docNo), String(r.vehicle || '').replace(/^M짐\s*/, ''), dv.vehicle || '', dv.name || '', dv.phone || ''];
+  });
+}
+async function exportLnlVehicles() {
+  const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
+  const rows = _lnlVehicleRows(date);
+  if(rows.length === 0) { showToast('⚠ 이 날짜에 락앤락 배차가 없습니다'); return; }
+  if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('차량 정보 ' + date);
+  const NC = LNL_VEH_HEADERS.length, lastCol = String.fromCharCode(64 + NC);
+  const THIN_B = { top: { style: 'thin', color: { argb: 'FFcbd5e0' } }, bottom: { style: 'thin', color: { argb: 'FFcbd5e0' } }, left: { style: 'thin', color: { argb: 'FFcbd5e0' } }, right: { style: 'thin', color: { argb: 'FFcbd5e0' } } };
+  ws.columns = [6, 12, 30, 14, 8, 15, 12, 15].map(w => ({ width: w }));
+  ws.views = [{ state: 'frozen', ySplit: 3, showGridLines: false }];
+  ws.mergeCells('A1:' + lastCol + '1');
+  const t = ws.getCell('A1');
+  const _d = new Date(date + 'T00:00:00');
+  t.value = '배차 차량 정보  ' + date + (isNaN(_d) ? '' : ' (' + ['일', '월', '화', '수', '목', '금', '토'][_d.getDay()] + ')') + '  |  ㈜씨엘피';
+  t.font = { name: '맑은 고딕', size: 14, bold: true, color: { argb: 'FF0F2A47' } };
+  t.alignment = { horizontal: 'left', vertical: 'middle' };
+  ws.getRow(1).height = 30; ws.getRow(2).height = 6;
+  LNL_VEH_HEADERS.forEach((h, i) => {
+    const c = ws.getCell(3, i + 1);
+    c.value = h; c.border = THIN_B;
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF374151' } };
+    c.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    c.alignment = { horizontal: 'center', vertical: 'middle' };
+  });
+  ws.getRow(3).height = 22;
+  rows.forEach((r, ri) => {
+    r.forEach((v, ci) => {
+      const c = ws.getCell(4 + ri, ci + 1);
+      c.value = (v === '' ? null : v); c.border = THIN_B;
+      c.font = { name: '맑은 고딕', size: 10 };
+      c.alignment = { horizontal: ci === 2 ? 'left' : 'center', vertical: 'middle', wrapText: ci === 6 };
+    });
+    ws.getRow(4 + ri).height = 20;
+  });
+  ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true, printTitlesRow: '3:3' };
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '락앤락_차량정보_' + date + '.xlsx';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  showToast('🚚 차량 정보 ' + rows.length + '건 내려받기 완료 (금액 없음)');
 }
 
 function getReceiptClient(code) {
