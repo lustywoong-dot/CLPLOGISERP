@@ -11905,7 +11905,13 @@ async function _saveBulkOrdersInner(_btn) {
       customRate: false,
       createdBy: userName
     };
-    if(o._lnlNew) { record.docNo = o.docNo || ''; record.etcFee = 0; }
+    if(o._lnlNew) {
+      record.docNo = o.docNo || ''; record.etcFee = 0;
+      // 🧾 50박스 이상 작업비 자동 — 배차 등록 화면 저장(saveDispatch)과 같은 규칙 (2026-12-28)
+      // 예전엔 일괄 저장 건만 0원으로 들어가, 정산 탭에서 작업비를 넣은 뒤 화면에서 다시 저장하면 자동 작업비가 또 더해져 두 배가 됐음
+      const _mf = (record.boxes >= 50 && record.vehicle) ? (MANUAL_FEE[record.vehicle] || 0) : 0;
+      if(_mf > 0) { record.manualFee = _mf; record.total = (record.baseRate || 0) + _mf; }
+    }
     
     dispatchLog.unshift(record);
     saved++;
