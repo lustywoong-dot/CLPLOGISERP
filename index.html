@@ -15265,6 +15265,15 @@ function _lnlContractInfo(r) {
   const v = t ? (parseInt(t[r.vehicle]) || 0) : 0;
   return v > 0 ? { rate: v, area: _lnlRateArea(r.delivery), ton: String(r.vehicle || ''), kind: 'ton', size: '' } : none;
 }
+// 정산서 비고: 정산 비고(lnlNote)가 있으면 그것, 비어 있으면 배차 메모 = 오더 붙여넣기 때 들어간 원본 비고
+//   (비고 기능 넣기 전에 등록한 건·새로고침 안 한 PC에서 등록한 건은 원본 비고가 메모에만 있음 — 2026-12-28 보스 확인)
+//   여러 대 오더의 '[11톤 3대 중 1호차 · 총 54PLT/-박스] / ' 내부 표시는 떼고 내보냄
+function _lnlNoteOf(r) {
+  if(!r) return '';
+  const n = String(r.lnlNote == null ? '' : r.lnlNote).trim();
+  if(n) return n;
+  return String(r.memo == null ? '' : r.memo).replace(/^\s*\[[^\]]*호차[^\]]*\]\s*(\/\s*)?/, '').replace(/\s*\n\s*/g, ' ').trim();
+}
 function _lnlEsc(v) {
   return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
@@ -15344,9 +15353,11 @@ function renderLnlSettle() {
     const amt = follower
       ? `<td colspan="8" style="text-align:center;color:var(--text-light);font-size:11px">같은 오더의 첫 차량 줄에 금액 합산</td>`
       : `<td class="amount" style="color:#475569">${_cr ? money(_cr) + _mTag :'<span style="color:#7c3aed;font-weight:700" title="단가표에 없는 권역·차종 — 실비 청구">실비</span>'}</td><td class="amount" style="${_crDiff ? 'background:#fef08a;font-weight:700' : ''}" title="${_crDiff ? '기본료가 계약단가(' + money(_cr) + ')와 다릅니다' : ''}">${money(f.base)}</td>${inp(r, 'via', f.via, locked)}<td class="amount">${money(f.ret)}</td>${inp(r, 'work', f.work, locked)}${inp(r, 'wait', f.wait, locked)}${inp(r, 'etc', f.etc, locked)}<td class="amount" style="font-weight:700">${money(f.sum)}${mismatch ? ` <span title="배차의 총매출(${money(_lnlNum(r.total))})과 항목 합이 다릅니다. 배차 등록에서 이 건을 열어 다시 저장하면 맞춰집니다." style="color:#dc2626;cursor:help">⚠</span>` : ''}</td>`;
+    const _nt = _lnlNoteOf(r), _ntMemo = !String(r.lnlNote || '').trim() && !!_nt;
+    const _ntTip = _ntMemo ? ' title="배차 메모(오더 비고)에서 가져온 내용 — 정산서 비고로 나갑니다. 고치면 정산 비고로 따로 저장돼요"' : '';
     const note = conf
-      ? `<td style="text-align:left">${_lnlEsc(r.lnlNote || '')}</td>`
-      : `<td style="padding:2px"><input type="text" value="${_lnlEsc(r.lnlNote || '')}" onchange="lnlSettleEdit('${_lnlEsc(r.id)}','note',this.value)" style="width:150px;padding:4px 6px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px"></td>`;
+      ? `<td style="text-align:left;${_ntMemo ? 'color:#475569' : ''}"${_ntTip}>${_lnlEsc(_nt)}</td>`
+      : `<td style="padding:2px"><input type="text" value="${_lnlEsc(_nt)}"${_ntTip} onchange="lnlSettleEdit('${_lnlEsc(r.id)}','note',this.value)" style="width:150px;padding:4px 6px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px;${_ntMemo ? 'color:#475569;background:#f8fafc' : ''}"></td>`;
     return `<tr style="${conf ? 'background:#f0fdf4' : ''}">
       <td>${stBtn}</td><td>${_lnlEsc(_lnlDateOf(r))}</td><td>${_lnlEsc(r.code)}</td><td>${_lnlEsc(r.vehicleNo || '')}</td><td>${_lnlEsc(r.driverName || '')}</td><td>${_lnlEsc(r.driverPhone || '')}</td>
       <td>${_lnlEsc(r.delivery || '')}</td><td style="text-align:left">${_lnlEsc(r.clientName || '')}</td><td>${_lnlStopCount(r)}</td>
@@ -15588,7 +15599,7 @@ function _lnlExportRows(date) {
     const veh = ci.kind === 'M' ? ci.size : (r.vehicle || '');
     const row = [no, LNL_EXPORT_CENTER, _lnlDateOf(r), r.clientName || '', veh, r.vehicleNo || '', r.driverName || '', r.driverPhone || '', r.delivery || '',
       follower ? '-' : (cr || '실비'),
-      follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum, r.lnlNote || ''];
+      follower ? 0 : f.base, follower ? 0 : f.via, follower ? 0 : f.ret, follower ? 0 : f.work, follower ? 0 : f.wait, follower ? 0 : f.etc, follower ? 0 : f.sum, _lnlNoteOf(r)];
     row._ci = ci; row._follower = follower;   // 엑셀 수식용 (배열 칸에는 안 들어감)
     out.push(row);
   });
