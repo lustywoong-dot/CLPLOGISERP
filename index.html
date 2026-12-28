@@ -15798,6 +15798,19 @@ async function exportLnlSettle() {
 
   // 표 머리글 (11행) + 내용 — 머리글까지 화면에 고정(스크롤해도 검색칸·머리글이 보임)
   const HEAD_ROW = 11;
+  // 기본료 수식과 같은 규칙으로 JS에서 계산 (수식 결과 = ERP 금액인지 확인용)
+  const _LT = _colL(1 + book.tons.length);
+  const _baseFx = (area, ton) => {
+    const I = String(area == null ? '' : area).trim(), E = String(ton == null ? '' : ton).trim();
+    if(/M$/.test(E)) {
+      const si = _sizes.indexOf(E); if(si < 0) return 0;
+      const m = book.mj.find(x => (x.area + '-' + x.region) === I) || book.mj.find(x => x.key.indexOf('/' + I + '/') >= 0);
+      return m ? (m.rates[si] || 0) : 0;
+    }
+    const ti = book.tons.indexOf(E); if(ti < 0) return 0;
+    const t = book.ton.find(x => x.area === I) || book.ton.find(x => x.area === I.split('(')[0]);
+    return t ? (t.rates[ti] || 0) : 0;
+  };
   ws.views = [{ state: 'frozen', ySplit: HEAD_ROW, topLeftCell: 'A' + (HEAD_ROW + 1), showGridLines: false }];
   LNL_WMS_HEADERS.forEach((h, i) => {
     const c = ws.getCell(HEAD_ROW, i + 1);
@@ -15816,6 +15829,14 @@ async function exportLnlSettle() {
       c.alignment = { horizontal: isMoney ? 'right' : ((ci === 3 || ci === NOTE_IDX) ? 'left' : 'center'), vertical: 'middle', wrapText: ci === NOTE_IDX };
       if(isMoney) c.numFmt = '#,##0';
     });
+    // 기본료 = 톤(E)·권역(I)으로 [단가]/[M단가]를 찾는 수식 → 톤 칸을 손으로 고치면 기본료·합계가 따라 바뀜 (2026-12-28 보스)
+    //   계약 단가대로 받은 건만 (실비·조정 금액 건은 적힌 금액 그대로). 엑셀 수식 결과가 ERP 금액과 같을 때만 넣음
+    if(!r._follower && r._ci && r._ci.rate > 0 && r[9] === r._ci.rate && _baseFx(r[8], r[4]) === r[9]) {
+      const E = 'TRIM(E' + rowNo + ')', I = 'TRIM(I' + rowNo + ')';
+      const tonPart = `INDEX(단가!$B$2:$${_LT}$${NT},IFERROR(MATCH(${I},단가!$A$2:$A$${NT},0),MATCH(LEFT(${I},FIND("(",${I}&"(")-1),단가!$A$2:$A$${NT},0)),MATCH(${E},단가!$B$1:$${_LT}$1,0))`;
+      const mPart = `INDEX(M단가!$C$2:$G$${NM},IFERROR(MATCH(${I},M단가!$I$2:$I$${NM},0),MATCH("*/"&${I}&"/*",M단가!$H$2:$H$${NM},0)),MATCH(${E},{${_sizes.map(z => '"' + z + '"').join(',')}},0))`;
+      ws.getCell(rowNo, 10).value = { formula: `IFERROR(IF(RIGHT(${E},1)="M",${mPart},${tonPart}),0)`, result: r[9] };
+    }
     // 비용합계 = 기본료~기타료 합 (수식, 값은 미리 계산해 넣어 둠 — 수식 계산 안 하는 뷰어에서도 금액이 보이게)
     if(!r._follower) ws.getCell(rowNo, 16).value = { formula: `SUM(J${rowNo}:O${rowNo})`, result: r[15] };
     const _nl = String(r[NOTE_IDX] || '').length;
@@ -15869,14 +15890,14 @@ async function exportLnlSettle() {
   // ── [M단가] 시트: 지방 M짐(혼적) 단가 = ERP M짐 단가(MJIM_RATES) ──
   //   H열(숨김) = 검색어 '/영주/안동/상주/' — 단가 검색칸이 이 열에서 지역 이름을 찾음
   const ws3 = wb.addWorksheet('M단가');
-  const MH = ['권역', '지역'].concat(_sizes.map(sz => sz + '\n(' + LNL_MJIM_PLT[sz] + ')'), ['검색어']);
-  ws3.columns = [8, 22, 11, 11, 11, 11, 11, 20].map(w => ({ width: w }));
+  const MH = ['권역', '지역'].concat(_sizes.map(sz => sz + '\n(' + LNL_MJIM_PLT[sz] + ')'), ['검색어', '지역키']);
+  ws3.columns = [8, 22, 11, 11, 11, 11, 11, 20, 24].map(w => ({ width: w }));
   ws3.views = [{ state: 'frozen', ySplit: 1, showGridLines: false }];
   MH.forEach((h, i) => headCell(ws3, 1, i + 1, h, { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF5B21B6' } }));
   ws3.getRow(1).height = 32;
   book.mj.forEach((m, i) => {
     const rn = i + 2;
-    [m.area, m.region].concat(m.rates.map(v => v > 0 ? v : null), [m.key]).forEach((v, ci) => {
+    [m.area, m.region].concat(m.rates.map(v => v > 0 ? v : null), [m.key, m.area + '-' + m.region]).forEach((v, ci) => {
       const c = ws3.getCell(rn, ci + 1);
       c.value = v; c.border = THIN_B;
       const isRate = ci >= 2 && ci <= 6;
@@ -15887,7 +15908,7 @@ async function exportLnlSettle() {
       if(u) c.fill = YEL;
     });
   });
-  ws3.getColumn(8).hidden = true;
+  ws3.getColumn(8).hidden = true; ws3.getColumn(9).hidden = true;   // H 검색어, I 지역키(정산 줄 권역 'M짐 권역-지역'으로 찾음)
   ws3.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
 
   // ── [목록] 시트(숨김): 단가 검색칸 고르기 목록 = 톤 단가 권역 + M짐 지역 이름 ──
