@@ -15677,17 +15677,35 @@ function _lnlRateBook() {
   };
   return { tons, ton, mj, list, lookup };
 }
+// 2026-12-29 원청(원종호 대리) 요청: 일 단위가 아니라 월 마감일 기준으로 누적해서 송부 (예: 12/26~1/25, 1/26~2/25)
+//   고른 날짜가 속한 마감 기간의 첫날(26일)부터 고른 날짜까지를 한 파일에 쌓음. 날짜는 getFullYear 방식(toISOString 금지)
+const LNL_CLOSE_DAY = 25;   // 원청 월 마감일
+function _lnlYmd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function _lnlClosePeriod(date) {
+  const d = new Date(date + 'T00:00:00');
+  let y = d.getFullYear(), m = d.getMonth();
+  if(d.getDate() <= LNL_CLOSE_DAY) m -= 1;   // 25일까지는 지난달 26일에 시작한 기간
+  return { start: _lnlYmd(new Date(y, m, LNL_CLOSE_DAY + 1)), end: _lnlYmd(new Date(y, m + 1, LNL_CLOSE_DAY)) };
+}
+function _lnlDatesBetween(a, b) {
+  const out = [], d = new Date(a + 'T00:00:00'), e = new Date(b + 'T00:00:00');
+  while(d <= e) { out.push(_lnlYmd(d)); d.setDate(d.getDate() + 1); }
+  return out;
+}
 async function exportLnlSettle() {
   const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
-  const all = _lnlRowsOf(date);
-  if(all.length === 0) { showToast('⚠ 이 날짜에 락앤락 배차가 없습니다'); return; }
-  const rows = _lnlExportRows(date);
+  const per = _lnlClosePeriod(date);
+  const days = _lnlDatesBetween(per.start, date);
+  const all = [].concat(...days.map(d => _lnlRowsOf(d)));
+  if(all.length === 0) { showToast('⚠ ' + per.start + ' ~ ' + date + ' 기간에 락앤락 배차가 없습니다'); return; }
+  const rows = [].concat(...days.map(d => _lnlExportRows(d)));
+  rows.forEach((r, i) => { r[0] = i + 1; });   // 순번은 기간 전체로 이어서
   if(rows.length === 0) { showToast('⚠ 확정된 건이 없습니다. 금액을 넣고 확정한 뒤 내려받으세요', 5000); return; }
   const pendingCnt = all.length - all.filter(_lnlIsConfirmed).length;
-  if(pendingCnt > 0 && !confirm('미확정 ' + pendingCnt + '건은 엑셀에 들어가지 않습니다.\n확정된 ' + rows.length + '건만 내려받을까요?')) return;
+  if(pendingCnt > 0 && !confirm(per.start + ' ~ ' + date + ' 누적 기간에 미확정 ' + pendingCnt + '건이 있어 엑셀에 들어가지 않습니다.\n확정된 ' + rows.length + '건만 내려받을까요?')) return;
   if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('락앤락 ' + date);
+  const ws = wb.addWorksheet('락앤락 ' + per.start.slice(2).replace(/-/g, '') + '~' + per.end.slice(2).replace(/-/g, ''));
   const NC = LNL_WMS_HEADERS.length;                       // 17칸
   const lastCol = String.fromCharCode(64 + NC);            // 'Q'
   const moneyCols = [10, 11, 12, 13, 14, 15, 16];          // 기본료~비용합계 (J~P)
@@ -15717,7 +15735,7 @@ async function exportLnlSettle() {
   const _dayName = isNaN(_d) ? '' : ' (' + ['일', '월', '화', '수', '목', '금', '토'][_d.getDay()] + ')';
   ws.mergeCells('B3:' + lastCol + '3');
   const subCell = ws.getCell('B3');
-  subCell.value = date + _dayName + '  |  ㈜씨엘피';
+  subCell.value = '마감 기간 ' + per.start + ' ~ ' + per.end + '  (' + date + _dayName + '까지 누적)  |  ㈜씨엘피';
   subCell.font = { name: '맑은 고딕', size: 10, color: GRAY };
   subCell.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(3).height = 20;
@@ -15732,7 +15750,7 @@ async function exportLnlSettle() {
     return c;
   };
   ws.mergeCells('A5:B5'); ws.mergeCells('C5:D5'); ws.mergeCells('E5:F5'); ws.mergeCells('G5:H5'); ws.mergeCells('I5:J5'); ws.mergeCells('K5:' + lastCol + '5');
-  infoS('A5', true).value = '배송일자';   infoS('C5', false).value = date + _dayName;
+  infoS('A5', true).value = '배송기간';   infoS('C5', false).value = per.start + ' ~ ' + date;
   infoS('E5', true).value = '운행건수';   infoS('G5', false).value = rows.length + '건';
   infoS('I5', true).value = '발행일';     infoS('K5', false).value = getTodayStr();
   ws.getRow(5).height = 24;
@@ -15820,6 +15838,7 @@ async function exportLnlSettle() {
     c.alignment = { horizontal: 'center', vertical: 'middle' };
   });
   ws.getRow(HEAD_ROW).height = 24;
+  const _noFx = [];   // 기본료 수식을 못 넣은 줄(계약 단가와 다른 실비·조정 금액) 순번
   rows.forEach((r, ri) => {
     const rowNo = HEAD_ROW + 1 + ri;
     r.forEach((v, ci) => {
@@ -15832,7 +15851,19 @@ async function exportLnlSettle() {
     });
     // 기본료 = 톤(E)·권역(I)으로 [단가]/[M단가]를 찾는 수식 → 톤 칸을 손으로 고치면 기본료·합계가 따라 바뀜 (2026-12-28 보스)
     //   계약 단가대로 받은 건만 (실비·조정 금액 건은 적힌 금액 그대로). 엑셀 수식 결과가 ERP 금액과 같을 때만 넣음
-    if(!r._follower && r._ci && r._ci.rate > 0 && r[9] === r._ci.rate && _baseFx(r[8], r[4]) === r[9]) {
+    //   2026-12-29 원청(원종호 대리) 요청: 모든 차량에 기본료 수식 — 수식 결과가 적힌 금액과 같으면 넣음(ERP 내부 짝 정보와 무관).
+    //   권역 이름이 [M단가] 검색어에 없으면(예: 완주) ERP가 고른 M짐 지역 검색어에 그 이름을 더해 같은 수식으로 찾게 함
+    let _fxOk = !r._follower && r[9] > 0 && _baseFx(r[8], r[4]) === r[9];
+    if(!r._follower && r[9] > 0 && !_fxOk) {
+      const ci = r._ci || {}, _I = String(r[8] == null ? '' : r[8]).trim(), si = _sizes.indexOf(String(r[4] == null ? '' : r[4]).trim());
+      const m = ci.kind === 'M' ? book.mj.find(x => (x.area + '-' + x.region) === ci.area) : null;
+      if(m && si >= 0 && _I && m.rates[si] === r[9] && !_I.includes('/') && !book.mj.some(x => x.key.indexOf('/' + _I + '/') >= 0)) {
+        m.key += _I + '/';
+        _fxOk = _baseFx(r[8], r[4]) === r[9];
+      }
+      if(!_fxOk) _noFx.push(r[0]);
+    }
+    if(_fxOk) {
       const E = 'TRIM(E' + rowNo + ')', I = 'TRIM(I' + rowNo + ')';
       const tonPart = `INDEX(단가!$B$2:$${_LT}$${NT},IFERROR(MATCH(${I},단가!$A$2:$A$${NT},0),MATCH(LEFT(${I},FIND("(",${I}&"(")-1),단가!$A$2:$A$${NT},0)),MATCH(${E},단가!$B$1:$${_LT}$1,0))`;
       const mPart = `INDEX(M단가!$C$2:$G$${NM},IFERROR(MATCH(${I},M단가!$I$2:$I$${NM},0),MATCH("*/"&${I}&"/*",M단가!$H$2:$H$${NM},0)),MATCH(${E},{${_sizes.map(z => '"' + z + '"').join(',')}},0))`;
@@ -15923,10 +15954,10 @@ async function exportLnlSettle() {
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = '락앤락_정산_' + date + '.xlsx';
+  a.download = '락앤락_정산_' + per.start + '~' + per.end + '_' + date + '까지.xlsx';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  showToast('📥 제출용 엑셀 ' + rows.length + '건 내려받기 완료');
+  showToast('📥 제출용 엑셀(' + per.start + ' ~ ' + date + ' 누적) ' + rows.length + '건 내려받기 완료' + (_noFx.length ? ' · ⚠ 기본료 수식 없이 금액 그대로: 순번 ' + _noFx.join(', ') + ' (계약 단가와 다른 금액)' : ''), _noFx.length ? 9000 : 4000);
 }
 
 // 🚚 락앤락 직원 전달용 차량 정보 (2026-12-28 보스: 락앤락 직원은 차량 정보만 필요, 금액은 빼고)
