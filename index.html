@@ -15852,11 +15852,20 @@ async function exportLnlSettle() {
   });
   ws.getRow(HEAD_ROW).height = 24;
   const _noFx = [];   // 기본료 수식을 못 넣은 줄(계약 단가와 다른 실비·조정 금액) 순번
+  // 2026-12-29 보스: 마감 기간 누적이라 날짜별로 찾기 쉽게 — 날짜가 바뀌는 줄 위에 진한 선, 날짜마다 번갈아 옅은 바탕
+  const DAY_BG = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F6FA' } };
+  const DAY_LINE = { style: 'medium', color: { argb: 'FF374151' } };
+  const _dayFirst = {};   // 날짜 → 그 날짜 첫 줄 번호 ([일자별] 시트 바로가기)
+  let _band = 0;
   rows.forEach((r, ri) => {
     const rowNo = HEAD_ROW + 1 + ri;
+    const _newDay = ri > 0 && rows[ri - 1][2] !== r[2];
+    if(_newDay) _band ^= 1;
+    if(!(r[2] in _dayFirst)) _dayFirst[r[2]] = rowNo;
     r.forEach((v, ci) => {
       const c = ws.getCell(rowNo, ci + 1);
-      c.value = v; c.border = THIN_B;
+      c.value = v; c.border = _newDay ? Object.assign({}, THIN_B, { top: DAY_LINE }) : THIN_B;
+      if(_band) c.fill = DAY_BG;
       c.font = { name: '맑은 고딕', size: 10 };
       const isMoney = moneyCols.includes(ci + 1);
       c.alignment = { horizontal: isMoney ? 'right' : ((ci === 3 || ci === NOTE_IDX) ? 'left' : 'center'), vertical: 'middle', wrapText: ci === NOTE_IDX };
@@ -15887,7 +15896,9 @@ async function exportLnlSettle() {
     const _nl = String(r[NOTE_IDX] || '').length;
     ws.getRow(rowNo).height = _nl > 45 ? Math.min(20 + Math.ceil(_nl / 45 - 1) * 13, 90) : 20;
   });
-  const sumRowNo = HEAD_ROW + 1 + rows.length;
+  const dataEnd = HEAD_ROW + rows.length;   // 마지막 정산 줄
+  const sumRowNo = dataEnd + 2;            // 한 줄 띄움 — 엑셀 필터·정렬 범위에 합계 줄이 끼지 않게
+  ws.getRow(dataEnd + 1).height = 6;
   ws.mergeCells(sumRowNo, 1, sumRowNo, 9);
   for(let ci = 1; ci <= NC; ci++) {
     const c = ws.getCell(sumRowNo, ci);
@@ -15895,20 +15906,64 @@ async function exportLnlSettle() {
     c.font = { name: '맑은 고딕', size: 10, bold: true };
     if(moneyCols.includes(ci)) {
       const L = _colL(ci);
-      c.value = { formula: `SUM(${L}${HEAD_ROW + 1}:${L}${sumRowNo - 1})`, result: rows.reduce((s, r) => s + (r[ci - 1] || 0), 0) };
+      c.value = { formula: `SUBTOTAL(109,${L}${HEAD_ROW + 1}:${L}${dataEnd})`, result: rows.reduce((s, r) => s + (r[ci - 1] || 0), 0) };   // 필터로 고른 줄만 합산
       c.numFmt = '#,##0'; c.alignment = { horizontal: 'right', vertical: 'middle' };
     }
   }
   const sumLabel = ws.getCell(sumRowNo, 1);
-  sumLabel.value = '합계 (' + rows.length + '건)';
+  sumLabel.value = { formula: `"합계 ("&SUBTOTAL(103,C${HEAD_ROW + 1}:C${dataEnd})&"건)"`, result: '합계 (' + rows.length + '건)' };
   sumLabel.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(sumRowNo).height = 24;
+  ws.autoFilter = { from: 'A' + HEAD_ROW, to: lastCol + (dataEnd) };
+
+  const headCell = (sh, r, c, text, bg) => { const x = sh.getCell(r, c); x.value = text; x.fill = bg || BLUE_BG; x.border = THIN_B; x.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; return x; };
+  // ── [일자별] 시트: 날짜마다 건수·금액 합(수식) + 날짜를 누르면 정산 시트의 그 날짜 첫 줄로 이동 (2026-12-29 보스) ──
+  const wsD = wb.addWorksheet('일자별');
+  const _ref = "'" + ws.name + "'!";
+  const _rng = L => _ref + '$' + L + '$' + (HEAD_ROW + 1) + ':$' + L + '$' + (dataEnd);
+  const DH = ['일자', '요일', '운행건수'].concat(LNL_WMS_HEADERS.slice(9, 16));
+  wsD.columns = [14, 7, 10, 12, 11, 11, 11, 11, 11, 13].map(w => ({ width: w }));
+  wsD.views = [{ state: 'frozen', ySplit: 1, showGridLines: false }];
+  DH.forEach((h, i) => headCell(wsD, 1, i + 1, h));
+  wsD.getRow(1).height = 24;
+  const _days = Object.keys(_dayFirst);
+  _days.forEach((d, i) => {
+    const rn = i + 2, dr = rows.filter(r => r[2] === d);
+    const dd = new Date(d + 'T00:00:00');
+    const cells = [
+      { text: d, hyperlink: '#' + _ref + 'A' + _dayFirst[d] },
+      isNaN(dd) ? '' : ['일', '월', '화', '수', '목', '금', '토'][dd.getDay()],
+      { formula: 'COUNTIF(' + _rng('C') + ',A' + rn + ')', result: dr.length }
+    ].concat(moneyCols.map(mc => ({ formula: 'SUMIF(' + _rng('C') + ',A' + rn + ',' + _rng(_colL(mc)) + ')', result: dr.reduce((s, r) => s + (r[mc - 1] || 0), 0) })));
+    cells.forEach((v, ci) => {
+      const c = wsD.getCell(rn, ci + 1);
+      c.value = v; c.border = THIN_B;
+      c.font = ci === 0 ? { name: '맑은 고딕', size: 10, color: { argb: 'FF1D4ED8' }, underline: true } : { name: '맑은 고딕', size: 10 };
+      c.alignment = { horizontal: ci >= 3 ? 'right' : 'center', vertical: 'middle' };
+      if(ci >= 3) c.numFmt = '#,##0'; else if(ci === 2) c.numFmt = '#,##0"건"';
+    });
+    wsD.getRow(rn).height = 20;
+  });
+  const dSum = _days.length + 2;
+  for(let ci = 1; ci <= DH.length; ci++) {
+    const c = wsD.getCell(dSum, ci);
+    c.border = THIN_B; c.fill = LIGHT_BLUE_BG; c.font = { name: '맑은 고딕', size: 10, bold: true };
+    c.alignment = { horizontal: ci >= 4 ? 'right' : 'center', vertical: 'middle' };
+    if(ci >= 3) {
+      const L = _colL(ci);
+      c.value = { formula: 'SUM(' + L + '2:' + L + (dSum - 1) + ')', result: ci === 3 ? rows.length : rows.reduce((s, r) => s + (r[moneyCols[ci - 4] - 1] || 0), 0) };
+      c.numFmt = ci === 3 ? '#,##0"건"' : '#,##0';
+    }
+  }
+  wsD.mergeCells(dSum, 1, dSum, 2);
+  wsD.getCell(dSum, 1).value = '합계';
+  wsD.getRow(dSum).height = 24;
+  wsD.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
 
   // ── [단가] 시트: 락앤락 운송 요율표(톤별)를 권역 한 줄로 — 적용일자·운송사·물류센터는 위 안내 줄에 ──
   //   톤 단가 = ERP 단가표(RATES, 락앤락 요율표_20261228과 928칸 일치 확인). 이번 정산서에 쓰인 칸은 노란색
   const used = new Set();
   rows.forEach(r => { if(!r._follower && r._ci && r._ci.rate > 0) used.add(r._ci.area + '|' + r._ci.ton); });
-  const headCell = (sh, r, c, text, bg) => { const x = sh.getCell(r, c); x.value = text; x.fill = bg || BLUE_BG; x.border = THIN_B; x.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; return x; };
   const ws2 = wb.addWorksheet('단가');
   const TH = ['권역'].concat(book.tons, ['적용일자', 'M짐 지역']);
   ws2.columns = [14].concat(book.tons.map(() => 10), [12, 26]).map(w => ({ width: w }));
