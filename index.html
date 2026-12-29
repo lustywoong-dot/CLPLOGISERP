@@ -15642,7 +15642,20 @@ function _lnlExportRows(date) {
     const follower = _lnlIsFollower(r);   // 같은 오더의 2번째 이후 차량 — 금액은 첫 차량 줄에만
     const f = _lnlFees(r);
     no++;
-    const ci = _lnlContractInfo(r);
+    let ci = _lnlContractInfo(r);
+    // 2026-12-29 보스: 배차는 '편도 1톤·라보'로 등록했지만 지방(부산·김해·광주광역시·완주 등)이라 톤 단가 대신 M단가로 받은 건
+    //   → 기본료가 톤 단가와 다르고 그 지역 M단가 중 하나와 같으면 그 사이즈를 M짐으로 봄(엑셀에만, 데이터는 안 바꿈). 같은 금액이 둘 이상이면 PLT 수로 고름
+    const _plN = parseInt(r.pallet, 10) || 0;
+    if(ci.kind !== 'M' && f.base !== ci.rate && !follower && f.base > 0 && _plN <= 6 && typeof MJIM_RATES !== 'undefined') {
+      const _a0 = _lnlRateArea(r.delivery), _a = ({ '완주': '전주', '익산': '이리' })[_a0] || _a0;   // M단가 지역명에 없는 이웃 지명
+      const m = MJIM_RATES.find(x => _lnlMjimTokens(x).includes(_a));
+      if(m) {
+        const szs = Object.keys(LNL_MJIM_PLT).filter(sz => (parseInt(m[sz]) || 0) === f.base);
+        const pl = parseInt(r.pallet, 10) || 0, cap = { '1M': 2, '1.5M': 3, '2M': 4, '2.5M': 5, '3M': 6 };
+        const sz = szs.length > 1 ? (szs.find(s => pl > 0 && pl <= (cap[s] || 0)) || szs[0]) : szs[0];
+        if(sz) ci = { rate: f.base, area: m.area + '-' + m.region, ton: sz, kind: 'M', size: sz, inferred: true };
+      }
+    }
     // M짐(혼적 포함) 건은 톤 칸에 M 사이즈만 '1M', '2M'처럼 적음 — 권역 칸이 따로 있으니 (보스 2026-12-28)
     const veh = ci.kind === 'M' ? ci.size : (r.vehicle || '');
     const dv = _lnlDriverOf(r);   // 실제 운행 기사 (기사 정산 기준)
