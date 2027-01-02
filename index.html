@@ -1817,11 +1817,17 @@ body.hide-cost-col .col-sensitive { display: none !important; }
         <span style="font-size:11px;font-weight:400;color:var(--text-light);margin-left:8px">배차 등록한 락앤락 건이 자동으로 올라옵니다. 금액을 넣고 <b>확정</b>하면 제출용 엑셀에 포함됩니다.</span>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-        <label style="font-size:12px;font-weight:700">배송일자</label>
-        <button class="btn btn-sm" onclick="lnlSettleShiftDate(-1)" title="하루 전">◀</button>
+        <span style="display:inline-flex;border:1px solid #1a365d;border-radius:6px;overflow:hidden">
+          <button id="lnlViewDay" class="btn btn-sm" onclick="lnlSettleSetView('day')" style="border-radius:0;padding:4px 12px">일별</button>
+          <button id="lnlViewMonth" class="btn btn-sm" onclick="lnlSettleSetView('month')" style="border-radius:0;padding:4px 12px" title="마감 기간(26일~다음 달 25일) 한 달치">월별</button>
+        </span>
+        <label id="lnlDateLbl" style="font-size:12px;font-weight:700">배송일자</label>
+        <button class="btn btn-sm" onclick="lnlSettleShiftDate(-1)" id="lnlPrevBtn" title="하루 전">◀</button>
         <input type="date" id="lnlSettleDate" onchange="renderLnlSettle()" style="padding:5px 8px;font-size:13px;font-weight:700">
-        <button class="btn btn-sm" onclick="lnlSettleShiftDate(1)" title="하루 뒤">▶</button>
+        <button class="btn btn-sm" onclick="lnlSettleShiftDate(1)" id="lnlNextBtn" title="하루 뒤">▶</button>
         <button class="btn btn-sm" onclick="lnlSettleToday()">오늘</button>
+        <span id="lnlPeriodLbl" style="font-size:12px;font-weight:700;color:#1a365d"></span>
+        <datalist id="lnlDrvList"></datalist>
         <span id="lnlSettleCount" style="font-size:12px;color:var(--text-light);margin-left:6px"></span>
         <span style="flex:1"></span>
         <button class="btn btn-sm" onclick="lnlRelinkSettlement()" style="background:#7c3aed;color:white" title="배차 번호를 고친 뒤 기사 정산에 옛 번호가 남은 줄을 배송처·기사명으로 찾아 맞춥니다">🔗 정산 번호 맞추기</button>
@@ -1840,7 +1846,8 @@ body.hide-cost-col .col-sensitive { display: none !important; }
         </table>
       </div>
       <div style="font-size:11px;color:var(--text-light);margin-top:8px">
-        기본료·회송료는 배차 등록의 단가표 값입니다(바꾸려면 배차 등록에서 수정). 경유료·작업비·대기료·기타료·비고는 여기서 바로 입력합니다. 확정한 줄은 잠기며, 고치려면 확정을 다시 눌러 풉니다.
+        기본료·회송료는 배차 등록의 단가표 값입니다(바꾸려면 배차 등록에서 수정). 경유료·작업비·대기료·기타료·비고는 여기서 바로 입력합니다. 확정한 줄은 잠기며, 고치려면 확정을 다시 눌러 풉니다.<br>
+        차량번호·기사명·연락처는 락앤락 제출용으로만 따로 고쳐집니다(배차·기사 정산은 그대로). 합짐 건은 여기서 가상 차량으로 고치세요. 기사명을 지우면 배차 기사로 되돌아갑니다.
       </div>
     </div>
   </div>
@@ -13246,7 +13253,7 @@ function initSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName('배차데이터');
   if (!sheet) sheet = ss.insertSheet('배차데이터');
-  const headers = ['ID','배차코드','배차일','배송일','유형','거래처명','상차지','하차지','세부주소','담당자','연락처','차량','파레트','박스','원청단가','수작업비','대기료','왕복할증','총매출','기사지급','마진','배차경로','기사명','기사전화','차량번호','비고','수작업비추가','메모장','등록시간','등록자','입차시간','경유료','기타료','정산확정','정산비고','납품문서'];
+  const headers = ['ID','배차코드','배차일','배송일','유형','거래처명','상차지','하차지','세부주소','담당자','연락처','차량','파레트','박스','원청단가','수작업비','대기료','왕복할증','총매출','기사지급','마진','배차경로','기사명','기사전화','차량번호','비고','수작업비추가','메모장','등록시간','등록자','입차시간','경유료','기타료','정산확정','정산비고','납품문서','제출차량번호','제출기사명','제출연락처'];
   const lastCol = headers.length;
   if (sheet.getMaxColumns() < lastCol) sheet.insertColumnsAfter(sheet.getMaxColumns(), lastCol - sheet.getMaxColumns());
   // 기존 헤더 있으면 업데이트, 없으면 생성
@@ -13286,7 +13293,7 @@ function doGet(e) {
     else if (action === 'getSettlement') result = getSettlement();
     else if (action === 'getReceiptCheck') result = getReceiptCheck();
     else if (action === 'getIssueLog') result = getIssueLog();
-    else if (action === 'ping') result = { success: true, message: '연결 성공! v5 (원청 대응 기록 지원)' };
+    else if (action === 'ping') result = { success: true, message: '연결 성공! v6 (락앤락 제출용 차량 칸)' };
     else result = { success: false, message: '알 수 없는 요청' };
     return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
   } catch(err) { return ContentService.createTextOutput(JSON.stringify({success:false,message:err.toString()})).setMimeType(ContentService.MimeType.JSON); }
@@ -13335,9 +13342,9 @@ function saveUsers(users) {
 }
 
 // ===== 배차 데이터 =====
-var COL_COUNT = 36; // 칼럼 수 (v6: 기존 30칸 + 추가 6칸)
+var COL_COUNT = 39; // 칼럼 수 (v6: 기존 30칸 + 추가 9칸 — 락앤락 제출용 차량·기사·연락처 3칸 추가)
 var BASE_COLS = 30; // 기존 칸 수 — 추가 칸은 31번째부터
-var EXTRA_FIELDS = ['arrivalTime','lqWaypointFee','etcFee','lnlConfirmed','lnlNote','docNo'];
+var EXTRA_FIELDS = ['arrivalTime','lqWaypointFee','etcFee','lnlConfirmed','lnlNote','docNo','lnlVehNo','lnlDriver','lnlPhone'];
 
 // 시트의 실제 칸 수가 모자라면 오른쪽에 칸을 늘림 (기존 데이터는 그대로)
 function ensureCols(sheet) {
@@ -13353,6 +13360,7 @@ function makeExtra(r, prev) {
     if (v === undefined || v === null) return prev ? prev[i] : '';
     if (f === 'lnlConfirmed') return (v === true || v === 'Y' || v === 'true') ? 'Y' : 'N';
     if (f === 'lqWaypointFee' || f === 'etcFee') return v === '' ? '' : (Number(v) || 0);
+    if (f === 'lnlPhone' && /^0\\d+$/.test(String(v))) return "'" + String(v);   // 01012345678 → 앞 0 지켜 글자로
     return String(v);
   });
 }
@@ -13434,6 +13442,9 @@ function getAllRecords() {
       lnlConfirmed: g(r,['정산확정'],''),
       lnlNote: g(r,['정산비고'],''),
       docNo: g(r,['납품문서'],''),
+      lnlVehNo: g(r,['제출차량번호'],''),
+      lnlDriver: g(r,['제출기사명'],''),
+      lnlPhone: g(r,['제출연락처'],''),
       createdAt: g(r,['등록시간']),
       createdBy: g(r,['등록자'])
     };
@@ -13456,7 +13467,7 @@ function saveRecord(record) {
   ensureCols(sheet);
   var lastCol = sheet.getLastColumn();
   if(lastCol < COL_COUNT) {
-    var v3Headers = ['ID','배차코드','배차일','배송일','유형','거래처명','상차지','하차지','세부주소','담당자','연락처','차량','파레트','박스','원청단가','수작업비','대기료','왕복할증','총매출','기사지급','마진','배차경로','기사명','기사전화','차량번호','비고','수작업비추가','메모장','등록시간','등록자','입차시간','경유료','기타료','정산확정','정산비고','납품문서'];
+    var v3Headers = ['ID','배차코드','배차일','배송일','유형','거래처명','상차지','하차지','세부주소','담당자','연락처','차량','파레트','박스','원청단가','수작업비','대기료','왕복할증','총매출','기사지급','마진','배차경로','기사명','기사전화','차량번호','비고','수작업비추가','메모장','등록시간','등록자','입차시간','경유료','기타료','정산확정','정산비고','납품문서','제출차량번호','제출기사명','제출연락처'];
     sheet.getRange(1,1,1,COL_COUNT).setValues([v3Headers]).setBackground('#1a365d').setFontColor('white').setFontWeight('bold');
   }
   
@@ -13498,7 +13509,7 @@ function saveAllRecords(records) {
   ensureCols(sheet);
   
   // v3 헤더 강제 적용
-  var v3Headers = ['ID','배차코드','배차일','배송일','유형','거래처명','상차지','하차지','세부주소','담당자','연락처','차량','파레트','박스','원청단가','수작업비','대기료','왕복할증','총매출','기사지급','마진','배차경로','기사명','기사전화','차량번호','비고','수작업비추가','메모장','등록시간','등록자','입차시간','경유료','기타료','정산확정','정산비고','납품문서'];
+  var v3Headers = ['ID','배차코드','배차일','배송일','유형','거래처명','상차지','하차지','세부주소','담당자','연락처','차량','파레트','박스','원청단가','수작업비','대기료','왕복할증','총매출','기사지급','마진','배차경로','기사명','기사전화','차량번호','비고','수작업비추가','메모장','등록시간','등록자','입차시간','경유료','기타료','정산확정','정산비고','납품문서','제출차량번호','제출기사명','제출연락처'];
   sheet.getRange(1,1,1,v3Headers.length).setValues([v3Headers]).setBackground('#1a365d').setFontColor('white').setFontWeight('bold');
   
   var lastRow = sheet.getLastRow();
@@ -15295,21 +15306,27 @@ function _lnlContractInfo(r) {
 //   여러 대 오더의 '[11톤 3대 중 1호차 · 총 54PLT/-박스] / ' 내부 표시는 떼고 내보냄
 function _lnlNoteOf(r) {
   if(!r) return '';
-  const n = String(r.lnlNote == null ? '' : r.lnlNote).trim();
+  // 합짐 모드 메모의 '[합짐]' 표시는 락앤락에 보이면 안 됨 (2027-01-02 보스: 제출 정산서에 합짐 노출 금지)
+  const noHj = t => t.replace(/\[\s*합짐\s*\]/g, ' ').replace(/[A-Za-z]?\s*합짐/g, ' ').replace(/(\s*[\/,·]\s*){2,}/g, ' / ').replace(/^[\s\/,·]+|[\s\/,·]+$/g, '').replace(/\s{2,}/g, ' ').trim();   // 'A합짐'·'합짐' 글자도 뺌
+  const n = noHj(String(r.lnlNote == null ? '' : r.lnlNote).trim());
   if(n) return n;
-  return String(r.memo == null ? '' : r.memo).replace(/^\s*\[[^\]]*호차[^\]]*\]\s*(\/\s*)?/, '').replace(/\s*\n\s*/g, ' ').trim();
+  return noHj(String(r.memo == null ? '' : r.memo).replace(/^\s*\[[^\]]*호차[^\]]*\]\s*(\/\s*)?/, '').replace(/\s*\n\s*/g, ' ').trim());
 }
-// 🚚 실제 운행 기사: 기사 정산 줄(같은 번호·배송일)에 적힌 기사가 기준, 없으면 배차 기사
-//   합짐 건은 배차에 분할용 기사를 넣고 기사 정산에서 실제 기사로 고침 → 정산서·제출 엑셀도 실제 기사로 (2026-12-28 보스)
+// 🚚 락앤락 제출용 차량·기사 (2027-01-02 보스: WMS 쓸 때처럼 락앤락 정산은 따로 고침)
+//   락앤락 정산 화면에서 고친 값(lnlVehNo·lnlDriver·lnlPhone)이 있으면 그것, 비어 있으면 배차 기사
+//   배차·기사 정산은 안 바뀜 → 배차는 실제 기사, 합짐 건만 여기서 가상 차량으로 고쳐 제출
+//   (12/28 방식 '기사 정산 기사를 따라감'은 폐지. 기사 정산 기사가 다르면 화면에만 참고로 보여 줌)
 function _lnlDriverOf(r) {
-  const disp = { name: String(r && r.driverName || ''), phone: String(r && r.driverPhone || ''), vehicle: String(r && r.vehicleNo || ''), fromStl: false, changed: false };
-  if(!r || typeof settlementData === 'undefined' || !Array.isArray(settlementData)) return disp;
-  const code = String(r.code || '').trim(), date = _lnlDateOf(r);
-  const d = settlementData.find(x => x && String(x.dispCode || '').trim() === code && sanitizeDate(x.date || '') === date);
-  if(!d || !String(d.name || '').trim()) return disp;
-  const out = { name: String(d.name || ''), phone: String(d.phone || ''), vehicle: String(d.vehicle || ''), fromStl: true };
-  out.changed = _lnlStlNorm(out.name) !== _lnlStlNorm(disp.name);
-  out.dispName = disp.name;
+  const s = k => String(r && r[k] != null ? r[k] : '').trim();
+  const out = { name: s('lnlDriver') || s('driverName'), phone: s('lnlPhone') || s('driverPhone'), vehicle: s('lnlVehNo') || s('vehicleNo'),
+    edited: { name: !!s('lnlDriver'), phone: !!s('lnlPhone'), vehicle: !!s('lnlVehNo') }, dispName: s('driverName'), stlName: '' };
+  try {
+    if(r && typeof settlementData !== 'undefined' && Array.isArray(settlementData)) {
+      const code = String(r.code || '').trim(), date = _lnlDateOf(r);
+      const d = settlementData.find(x => x && String(x.dispCode || '').trim() === code && sanitizeDate(x.date || '') === date);
+      if(d) out.stlName = String(d.name || '').trim();
+    }
+  } catch(e) {}
   return out;
 }
 function _lnlEsc(v) {
@@ -15336,6 +15353,20 @@ function _lnlStopCount(r) {
   const n = Array.isArray(r.liquorStops) ? r.liquorStops.filter(s => s && (s.name || s.addr || s.clientName || s.delivery)).length : 0;
   return 1 + n;
 }
+// 📅 일별 / 월별 보기 (2027-01-02 보스) — 월별 = 원청 마감 기간(26일~다음 달 25일) 한 달치. 화면 보기 설정만 기억(데이터 아님)
+let _lnlView = (function() { try { return localStorage.getItem('clp_lnl_view') === 'month' ? 'month' : 'day'; } catch(e) { return 'day'; } })();
+function _lnlViewInfo() {
+  const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
+  if(_lnlView !== 'month') return { mode: 'day', date, dates: [date] };
+  const per = _lnlClosePeriod(date);
+  return { mode: 'month', date, per, dates: _lnlDatesBetween(per.start, per.end) };
+}
+function _lnlViewRows(v) { return [].concat(...(v || _lnlViewInfo()).dates.map(d => _lnlRowsOf(d))); }
+function lnlSettleSetView(mode) {
+  _lnlView = mode === 'month' ? 'month' : 'day';
+  try { localStorage.setItem('clp_lnl_view', _lnlView); } catch(e) {}
+  renderLnlSettle();
+}
 function initLnlSettle() {
   const el = document.getElementById('lnlSettleDate');
   if(el && !el.value) el.value = getTodayStr();
@@ -15350,9 +15381,34 @@ function lnlSettleShiftDate(delta) {
   const el = document.getElementById('lnlSettleDate');
   if(!el) return;
   const p = String(el.value || getTodayStr()).split('-').map(n => parseInt(n, 10));
-  const d = new Date(p[0], (p[1] || 1) - 1, (p[2] || 1) + delta);
+  let d;
+  if(_lnlView === 'month') {
+    // 마감 기간 단위로 이동 → 이동한 기간의 마감일(25일)을 고름
+    const e = _lnlClosePeriod(el.value || getTodayStr()).end.split('-').map(n => parseInt(n, 10));
+    d = new Date(e[0], e[1] - 1 + delta, LNL_CLOSE_DAY);
+  } else d = new Date(p[0], (p[1] || 1) - 1, (p[2] || 1) + delta);
   el.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   renderLnlSettle();
+}
+function _lnlViewUi(v) {
+  const on = 'background:#1a365d;color:white', off = 'background:#fff;color:#1a365d';
+  const bd = document.getElementById('lnlViewDay'), bm = document.getElementById('lnlViewMonth');
+  if(bd) bd.style.cssText = 'border-radius:0;padding:4px 12px;' + (v.mode === 'day' ? on : off);
+  if(bm) bm.style.cssText = 'border-radius:0;padding:4px 12px;' + (v.mode === 'month' ? on : off);
+  const lb = document.getElementById('lnlDateLbl'); if(lb) lb.textContent = v.mode === 'month' ? '기간 안 날짜' : '배송일자';
+  const pv = document.getElementById('lnlPrevBtn'); if(pv) pv.title = v.mode === 'month' ? '지난 마감 기간' : '하루 전';
+  const nx = document.getElementById('lnlNextBtn'); if(nx) nx.title = v.mode === 'month' ? '다음 마감 기간' : '하루 뒤';
+  const pl = document.getElementById('lnlPeriodLbl');
+  if(pl) pl.textContent = v.mode === 'month' ? (parseInt(v.per.end.slice(5, 7), 10) + '월 마감 ' + v.per.start + ' ~ ' + v.per.end) : '';
+  // 기사명 입력 도우미: 등록 기사 이름 목록
+  const dl = document.getElementById('lnlDrvList');
+  if(dl && !dl.dataset.filled) {
+    try {
+      const names = [...new Set((getRegisteredDrivers() || []).map(d => String(d && d.name || '').trim()).filter(Boolean))];
+      dl.innerHTML = names.map(n => `<option value="${_lnlEsc(n)}"></option>`).join('');
+      dl.dataset.filled = '1';
+    } catch(e) {}
+  }
 }
 
 function renderLnlSettle() {
@@ -15360,11 +15416,12 @@ function renderLnlSettle() {
   const foot = document.getElementById('lnlSettleFoot');
   const dateEl = document.getElementById('lnlSettleDate');
   if(!body || !dateEl) return;
-  const date = dateEl.value || getTodayStr();
-  const rows = _lnlRowsOf(date);
+  const _v = _lnlViewInfo();
+  _lnlViewUi(_v);
+  const rows = _lnlViewRows(_v);
   const cntEl = document.getElementById('lnlSettleCount');
   if(rows.length === 0) {
-    body.innerHTML = '<tr><td colspan="18" style="text-align:center;padding:24px;color:var(--text-light)">이 날짜에 등록된 락앤락 배차가 없습니다.</td></tr>';
+    body.innerHTML = '<tr><td colspan="18" style="text-align:center;padding:24px;color:var(--text-light)">' + (_v.mode === 'month' ? '이 마감 기간에' : '이 날짜에') + ' 등록된 락앤락 배차가 없습니다.</td></tr>';
     if(foot) foot.innerHTML = '';
     if(cntEl) cntEl.textContent = '0건';
     return;
@@ -15375,7 +15432,16 @@ function renderLnlSettle() {
   const inp = (r, field, val, locked) => locked
     ? `<td class="amount">${money(val)}</td>`
     : `<td style="padding:2px"><input type="text" inputmode="numeric" value="${val ? money(val) : ''}" placeholder="0" onchange="lnlSettleEdit('${_lnlEsc(r.id)}','${field}',this.value)" onfocus="this.select()" style="width:78px;text-align:right;padding:4px 6px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px"></td>`;
+  // 차량번호·기사명·연락처: 락앤락 제출용으로만 따로 고침 (배차·기사 정산은 그대로) — 고친 칸은 노란색
+  const drvCell = (r, field, val, edited, w, conf, extra) => {
+    const hl = edited ? 'background:#fef3c7;font-weight:700;' : '';
+    if(conf) return `<td style="${hl}"${edited ? ' title="락앤락 제출용으로 고친 값"' : ''}>${_lnlEsc(val)}${extra || ''}</td>`;
+    return `<td style="padding:2px"><input type="text" value="${_lnlEsc(val)}"${field === 'driver' ? ' list="lnlDrvList"' : ''} onchange="lnlSettleEdit('${_lnlEsc(r.id)}','${field}',this.value)" title="${edited ? '락앤락 제출용으로 고친 값 (배차·기사 정산은 그대로)' : '고치면 락앤락 제출용으로만 바뀝니다'}" style="width:${w}px;padding:4px 6px;font-size:12px;border:1px solid ${edited ? '#f59e0b' : '#cbd5e1'};border-radius:4px;${hl}">${extra || ''}</td>`;
+  };
+  let _prevDate = '';
   body.innerHTML = rows.map(r => {
+    const _rd = _lnlDateOf(r), _newDay = _v.mode === 'month' && _prevDate && _rd !== _prevDate;
+    _prevDate = _rd;
     const f = _lnlFees(r);
     const conf = _lnlIsConfirmed(r);
     const follower = _lnlIsFollower(r);
@@ -15397,8 +15463,11 @@ function renderLnlSettle() {
     const note = conf
       ? `<td style="text-align:left;${_ntMemo ? 'color:#475569' : ''}"${_ntTip}>${_lnlEsc(_nt)}</td>`
       : `<td style="padding:2px"><input type="text" value="${_lnlEsc(_nt)}"${_ntTip} onchange="lnlSettleEdit('${_lnlEsc(r.id)}','note',this.value)" style="width:150px;padding:4px 6px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px;${_ntMemo ? 'color:#475569;background:#f8fafc' : ''}"></td>`;
-    return `<tr style="${conf ? 'background:#f0fdf4' : ''}">
-      <td>${stBtn}</td><td>${_lnlEsc(_lnlDateOf(r))}</td><td>${_lnlEsc(r.code)}</td><td>${_lnlEsc(_dv.vehicle)}</td><td${_dv.changed ? ` title="배차에는 '${_lnlEsc(_dv.dispName)}'(분할용) — 기사 정산에 적힌 실제 운행 기사로 표시합니다"` : ''}>${_lnlEsc(_dv.name)}${_dv.changed ? '<div style="font-size:10px;color:#0369a1;font-weight:700">실제 운행 (배차: ' + _lnlEsc(_dv.dispName || '-') + ')</div>' : ''}</td><td>${_lnlEsc(_dv.phone)}</td>
+    let _dHint = '';
+    if(_dv.edited.name) _dHint += '<div style="font-size:10px;color:#b45309;font-weight:700">배차: ' + _lnlEsc(_dv.dispName || '-') + '</div>';
+    if(_dv.stlName && _lnlStlNorm(_dv.stlName) !== _lnlStlNorm(_dv.name) && _lnlStlNorm(_dv.stlName) !== _lnlStlNorm(_dv.dispName)) _dHint += '<div style="font-size:10px;color:#0369a1;font-weight:700" title="기사 정산 탭에 적힌 기사 — 제출 엑셀에는 안 나갑니다">기사 정산: ' + _lnlEsc(_dv.stlName) + '</div>';
+    return `<tr style="${conf ? 'background:#f0fdf4;' : ''}${_newDay ? 'border-top:2px solid #374151;' : ''}">
+      <td>${stBtn}</td><td>${_lnlEsc(_rd)}</td><td>${_lnlEsc(r.code)}</td>${drvCell(r, 'vehNo', _dv.vehicle, _dv.edited.vehicle, 92, conf)}${drvCell(r, 'driver', _dv.name, _dv.edited.name, 72, conf, _dHint)}${drvCell(r, 'phone', _dv.phone, _dv.edited.phone, 108, conf)}
       <td>${_lnlEsc(r.delivery || '')}</td><td style="text-align:left">${_lnlEsc(r.clientName || '')}</td><td>${_lnlStopCount(r)}</td>
       ${amt}${note}
     </tr>`;
@@ -15435,6 +15504,29 @@ function lnlSettleEdit(id, field, raw) {
   const rec = dispatchLog.find(r => r && String(r.id) === String(id));
   if(!rec) { renderLnlSettle(); return; }
   if(_lnlIsConfirmed(rec)) { showToast('⚠ 확정된 건입니다. 확정을 풀고 수정하세요'); renderLnlSettle(); return; }
+  if(field === 'vehNo' || field === 'driver' || field === 'phone') {
+    // 락앤락 제출용으로만 저장 — 배차 기사와 같으면 빈 값(= 배차 따라감)
+    const v = String(raw == null ? '' : raw).trim();
+    const base = { vehNo: String(rec.vehicleNo || '').trim(), driver: String(rec.driverName || '').trim(), phone: String(rec.driverPhone || '').trim() };
+    const key = { vehNo: 'lnlVehNo', driver: 'lnlDriver', phone: 'lnlPhone' };
+    const put = (fd, val) => { rec[key[fd]] = (val === base[fd]) ? '' : val; };
+    const before = [rec.lnlVehNo, rec.lnlDriver, rec.lnlPhone].map(x => String(x == null ? '' : x)).join('|');
+    if(field === 'driver') {
+      if(!v) { put('driver', ''); put('vehNo', base.vehNo); put('phone', base.phone); }   // 기사명을 지우면 셋 다 배차로 되돌림
+      else {
+        put('driver', v);
+        let reg = null; try { reg = getRegisteredDriverByName(v); } catch(e) {}
+        if(reg) {   // 등록 기사면 차량번호·연락처 자동 채움
+          if(String(reg.vehicle || '').trim()) put('vehNo', String(reg.vehicle).trim());
+          if(String(reg.phone || '').trim()) put('phone', String(reg.phone).trim());
+        }
+      }
+    } else put(field, v);
+    const after = [rec.lnlVehNo, rec.lnlDriver, rec.lnlPhone].map(x => String(x == null ? '' : x)).join('|');
+    if(after !== before) _lnlPersist([rec]);
+    renderLnlSettle();
+    return;
+  }
   const sibs = _lnlSiblings(rec);
   if(field === 'note') {
     const v = String(raw == null ? '' : raw).trim();
@@ -15585,6 +15677,7 @@ function _lnlStlRelinkPlan(date) {
   return { plan, unknown };
 }
 function lnlRelinkSettlement() {
+  if(_lnlView === 'month') { showToast('ℹ 정산 번호 맞추기는 일별 보기에서 날짜를 골라 눌러 주세요'); return; }
   const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
   if(date < LNL_OWN_CODE_FROM) { showToast('ℹ 12/26 이전 건은 WMS 엑셀이 기준이라 맞추지 않습니다'); return; }
   const { plan, unknown } = _lnlStlRelinkPlan(date);
@@ -15614,10 +15707,11 @@ function lnlSettleConfirm(id, on) {
 }
 
 function lnlSettleConfirmAll() {
-  const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
-  const targets = _lnlRowsOf(date).filter(r => !_lnlIsConfirmed(r) && (_lnlIsFollower(r) || _lnlFees(r).sum === _lnlNum(r.total)));
+  const _v = _lnlViewInfo();
+  const targets = _lnlViewRows(_v).filter(r => !_lnlIsConfirmed(r) && (_lnlIsFollower(r) || _lnlFees(r).sum === _lnlNum(r.total)));
   if(targets.length === 0) { showToast('ℹ 확정할 미확정 건이 없습니다'); return; }
-  if(!confirm(date + ' 락앤락 ' + targets.length + '건을 모두 확정합니다.\n금액 입력을 마쳤는지 확인해 주세요.')) return;
+  const _rng = _v.mode === 'month' ? _v.per.start + ' ~ ' + _v.per.end + ' (한 달치)' : _v.date;
+  if(!confirm(_rng + ' 락앤락 ' + targets.length + '건을 모두 확정합니다.\n금액 입력을 마쳤는지 확인해 주세요.')) return;
   targets.forEach(r => { r.lnlConfirmed = true; });
   _lnlPersist(targets);
   const _stl = lnlSyncToSettlement(targets);
@@ -15706,16 +15800,20 @@ function _lnlDatesBetween(a, b) {
   return out;
 }
 async function exportLnlSettle() {
-  const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
+  const _v = _lnlViewInfo();
+  const date = _v.date;
   const per = _lnlClosePeriod(date);
-  const days = _lnlDatesBetween(per.start, date);
+  // 월별 보기 = 마감 기간 한 달 전체, 일별 보기 = 기간 첫날부터 고른 날짜까지 누적 (2027-01-02 보스)
+  const monthly = _v.mode === 'month';
+  const upto = monthly ? per.end : date;
+  const days = _lnlDatesBetween(per.start, upto);
   const all = [].concat(...days.map(d => _lnlRowsOf(d)));
-  if(all.length === 0) { showToast('⚠ ' + per.start + ' ~ ' + date + ' 기간에 락앤락 배차가 없습니다'); return; }
+  if(all.length === 0) { showToast('⚠ ' + per.start + ' ~ ' + upto + ' 기간에 락앤락 배차가 없습니다'); return; }
   const rows = [].concat(...days.map(d => _lnlExportRows(d)));
   rows.forEach((r, i) => { r[0] = i + 1; });   // 순번은 기간 전체로 이어서
   if(rows.length === 0) { showToast('⚠ 확정된 건이 없습니다. 금액을 넣고 확정한 뒤 내려받으세요', 5000); return; }
   const pendingCnt = all.length - all.filter(_lnlIsConfirmed).length;
-  if(pendingCnt > 0 && !confirm(per.start + ' ~ ' + date + ' 누적 기간에 미확정 ' + pendingCnt + '건이 있어 엑셀에 들어가지 않습니다.\n확정된 ' + rows.length + '건만 내려받을까요?')) return;
+  if(pendingCnt > 0 && !confirm(per.start + ' ~ ' + upto + (monthly ? ' 마감 기간에' : ' 누적 기간에') + ' 미확정 ' + pendingCnt + '건이 있어 엑셀에 들어가지 않습니다.\n확정된 ' + rows.length + '건만 내려받을까요?')) return;
   if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('락앤락 ' + per.start.slice(2).replace(/-/g, '') + '~' + per.end.slice(2).replace(/-/g, ''));
@@ -15748,7 +15846,7 @@ async function exportLnlSettle() {
   const _dayName = isNaN(_d) ? '' : ' (' + ['일', '월', '화', '수', '목', '금', '토'][_d.getDay()] + ')';
   ws.mergeCells('B3:' + lastCol + '3');
   const subCell = ws.getCell('B3');
-  subCell.value = '마감 기간 ' + per.start + ' ~ ' + per.end + '  (' + date + _dayName + '까지 누적)  |  ㈜씨엘피';
+  subCell.value = '마감 기간 ' + per.start + ' ~ ' + per.end + (monthly ? '' : '  (' + date + _dayName + '까지 누적)') + '  |  ㈜씨엘피';
   subCell.font = { name: '맑은 고딕', size: 10, color: GRAY };
   subCell.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(3).height = 20;
@@ -15763,7 +15861,7 @@ async function exportLnlSettle() {
     return c;
   };
   ws.mergeCells('A5:B5'); ws.mergeCells('C5:D5'); ws.mergeCells('E5:F5'); ws.mergeCells('G5:H5'); ws.mergeCells('I5:J5'); ws.mergeCells('K5:' + lastCol + '5');
-  infoS('A5', true).value = '배송기간';   infoS('C5', false).value = per.start + ' ~ ' + date;
+  infoS('A5', true).value = '배송기간';   infoS('C5', false).value = per.start + ' ~ ' + upto;
   infoS('E5', true).value = '운행건수';   infoS('G5', false).value = rows.length + '건';
   infoS('I5', true).value = '발행일';     infoS('K5', false).value = getTodayStr();
   ws.getRow(5).height = 24;
@@ -15967,30 +16065,33 @@ async function exportLnlSettle() {
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = '락앤락_정산_' + per.start + '~' + per.end + '_' + date + '까지.xlsx';
+  a.download = '락앤락_정산_' + per.start + '~' + per.end + (monthly ? '' : '_' + date + '까지') + '.xlsx';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  showToast('📥 제출용 엑셀(' + per.start + ' ~ ' + date + ' 누적) ' + rows.length + '건 내려받기 완료' + (_noFx.length ? ' · ⚠ 기본료 수식 없이 금액 그대로: 순번 ' + _noFx.join(', ') + ' (계약 단가와 다른 금액)' : ''), _noFx.length ? 9000 : 4000);
+  showToast('📥 제출용 엑셀(' + per.start + ' ~ ' + upto + (monthly ? ' 한 달치' : ' 누적') + ') ' + rows.length + '건 내려받기 완료' + (_noFx.length ? ' · ⚠ 기본료 수식 없이 금액 그대로: 순번 ' + _noFx.join(', ') + ' (계약 단가와 다른 금액)' : ''), _noFx.length ? 9000 : 4000);
 }
 
 // 🚚 락앤락 직원 전달용 차량 정보 (2026-12-28 보스: 락앤락 직원은 차량 정보만 필요, 금액은 빼고)
 //   ⚠ 금액·단가·내부 번호는 절대 넣지 않음 — 제출용 정산서(KCTC 전용)가 락앤락에 잘못 간 일이 있었음
 //   확정 여부와 관계없이 그날 배차 전부 (배차 당일에 차량을 알려 주는 용도)
 const LNL_VEH_HEADERS = ['순번', '배송일자', '배송처명', '납품문서', '톤', '차량번호', '기사명', '연락처'];
-function _lnlVehicleRows(date) {
-  return _lnlRowsOf(date).map((r, i) => {
+function _lnlVehicleRows(dates) {
+  const list = Array.isArray(dates) ? dates : [dates];
+  return [].concat(...list.map(d => _lnlRowsOf(d))).map((r, i) => {
     const dv = _lnlDriverOf(r);   // 실제 운행 기사 (합짐은 기사 정산에서 고친 기사)
     // 톤 = 실제 차량 (혼적이어도 실제 톤수, M짐은 'M짐 1.5M' → '1.5M')
     return [i + 1, _lnlDateOf(r), r.clientName || '', String(r.docNo == null ? '' : r.docNo), String(r.vehicle || '').replace(/^M짐\s*/, ''), dv.vehicle || '', dv.name || '', dv.phone || ''];
   });
 }
 async function exportLnlVehicles() {
-  const date = document.getElementById('lnlSettleDate')?.value || getTodayStr();
-  const rows = _lnlVehicleRows(date);
-  if(rows.length === 0) { showToast('⚠ 이 날짜에 락앤락 배차가 없습니다'); return; }
+  const _v = _lnlViewInfo();
+  const date = _v.date, monthly = _v.mode === 'month';
+  const rng = monthly ? _v.per.start + '~' + _v.per.end : date;   // 월별 보기 = 마감 기간 한 달치
+  const rows = _lnlVehicleRows(_v.dates);
+  if(rows.length === 0) { showToast(monthly ? '⚠ 이 마감 기간에 락앤락 배차가 없습니다' : '⚠ 이 날짜에 락앤락 배차가 없습니다'); return; }
   if(typeof ExcelJS === 'undefined') { showToast('⚠ ExcelJS 로딩 실패'); return; }
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('차량 정보 ' + date);
+  const ws = wb.addWorksheet('차량 정보 ' + rng);
   const NC = LNL_VEH_HEADERS.length, lastCol = String.fromCharCode(64 + NC);
   const THIN_B = { top: { style: 'thin', color: { argb: 'FFcbd5e0' } }, bottom: { style: 'thin', color: { argb: 'FFcbd5e0' } }, left: { style: 'thin', color: { argb: 'FFcbd5e0' } }, right: { style: 'thin', color: { argb: 'FFcbd5e0' } } };
   ws.columns = [6, 12, 30, 14, 8, 15, 12, 15].map(w => ({ width: w }));
@@ -15998,7 +16099,7 @@ async function exportLnlVehicles() {
   ws.mergeCells('A1:' + lastCol + '1');
   const t = ws.getCell('A1');
   const _d = new Date(date + 'T00:00:00');
-  t.value = '배차 차량 정보  ' + date + (isNaN(_d) ? '' : ' (' + ['일', '월', '화', '수', '목', '금', '토'][_d.getDay()] + ')') + '  |  ㈜씨엘피';
+  t.value = '배차 차량 정보  ' + (monthly ? _v.per.start + ' ~ ' + _v.per.end : date + (isNaN(_d) ? '' : ' (' + ['일', '월', '화', '수', '목', '금', '토'][_d.getDay()] + ')')) + '  |  ㈜씨엘피';
   t.font = { name: '맑은 고딕', size: 14, bold: true, color: { argb: 'FF0F2A47' } };
   t.alignment = { horizontal: 'left', vertical: 'middle' };
   ws.getRow(1).height = 30; ws.getRow(2).height = 6;
@@ -16024,7 +16125,7 @@ async function exportLnlVehicles() {
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = '락앤락_차량정보_' + date + '.xlsx';
+  a.download = '락앤락_차량정보_' + rng + '.xlsx';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   showToast('🚚 차량 정보 ' + rows.length + '건 내려받기 완료 (금액 없음)');
@@ -21891,7 +21992,7 @@ function _calcSyncHash(d) {
 //    시트 Apps Script를 '입차시간' 컬럼이 있는 최신본으로 교체하면 다른 PC와도 공유됨.
 // etcFee(기타료)·lnlConfirmed(정산 확정)·docNo(납품문서)·lqWaypointFee(경유료)는 시트 Apps Script를
 //    해당 컬럼이 있는 최신본으로 교체하면 다른 PC와 공유됨. 교체 전·빈 칸일 때는 이 PC 값 보존.
-const _LOCAL_ONLY_FIELDS = ['etcFee','lnlConfirmed','lnlNote','docNo','arrivalTime','lqWeight','lqCenter','lqFloor','lqDocCount','lqOfficeDoc','lqWaypointFee','liquorStops','cargoWeight','isMixed','mixedMjimIdx','mixedMjimSize','hapjimGroup','stickyMemo','isReturn','customRate','refNo','lqActualCost'];
+const _LOCAL_ONLY_FIELDS = ['etcFee','lnlConfirmed','lnlNote','docNo','lnlVehNo','lnlDriver','lnlPhone','arrivalTime','lqWeight','lqCenter','lqFloor','lqDocCount','lqOfficeDoc','lqWaypointFee','liquorStops','cargoWeight','isMixed','mixedMjimIdx','mixedMjimSize','hapjimGroup','stickyMemo','isReturn','customRate','refNo','lqActualCost'];
 function _mergeLocalFields(sheetData) {
   const localMap = {};
   dispatchLog.forEach(r => { if(r.id) localMap[r.id] = r; });
